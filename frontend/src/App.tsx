@@ -1,0 +1,329 @@
+import { useEffect, useState } from 'react';
+import { Canvas } from './Canvas.tsx';
+import * as store from './store.ts';
+import { backend, isDesktop, type BoardMeta } from './platform.ts';
+import {
+  createBoard,
+  exportBoard,
+  flushNow,
+  importBoard,
+  listBoards,
+  openBoard,
+  renameBoard,
+  setUserName,
+  userName,
+} from './transport.ts';
+
+const initials = (name: string) =>
+  name
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((p) => p[0]!.toUpperCase())
+    .join('');
+
+export function App() {
+  const s = store.useStore();
+  const [boards, setBoards] = useState<BoardMeta[]>([]);
+  const [ready, setReady] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [name, setName] = useState(userName);
+  const [dataDir, setDataDir] = useState('');
+  const [dialog, setDialog] = useState<{ kind: 'link' | 'image'; value: string } | null>(null);
+
+  useEffect(() => {
+    (async () => {
+      try {
+        const list = await listBoards();
+        setBoards(list);
+
+        let id = isDesktop
+          ? localStorage.getItem('mesa.lastBoard')
+          : location.hash.match(/#\/b\/([0-9a-fA-F-]{36})/)?.[1];
+
+        if (!id || !list.some((b) => b.id === id)) id = list[0]?.id;
+
+        if (!id) {
+          const meta = await createBoard('Meu quadro');
+          setBoards([meta]);
+          id = meta.id;
+        }
+
+        if (!isDesktop) history.replaceState(null, '', `#/b/${id}`);
+        if (backend?.mediaBase) store.setMediaBase(await backend.mediaBase());
+        await openBoard(id);
+        if (backend) setDataDir(await backend.dataDir());
+        setReady(true);
+      } catch (err) {
+        console.error(err);
+        setError(err instanceof Error ? err.message : 'falha ao abrir');
+      }
+    })();
+  }, []);
+
+  useEffect(() => {
+    document.title = s.title ? `${s.title} · mesa` : 'mesa';
+  }, [s.title]);
+
+  // flush ao fechar a janela (o processo principal espera)
+  useEffect(() => {
+    const w = window as unknown as { __mesaFlush?: () => Promise<void> };
+    w.__mesaFlush = flushNow;
+    const onBlur = () => void flushNow();
+    window.addEventListener('blur', onBlur);
+    return () => {
+      delete w.__mesaFlush;
+      window.removeEventListener('blur', onBlur);
+    };
+  }, []);
+
+  const refreshBoards = async () => setBoards(await listBoards());
+
+  const newBoard = async () => {
+    await flushNow();
+    const meta = await createBoard('Novo quadro');
+    await refreshBoards();
+    await openBoard(meta.id);
+  };
+
+  const doImport = async () => {
+    const meta = await importBoard();
+    if (!meta) return;
+    await refreshBoards();
+    await openBoard(meta.id);
+  };
+
+  const doExport = async () => {
+    const file = await exportBoard();
+    if (file) console.info('[mesa] exportado para', file);
+  };
+
+  // menus nativos existem só no Electron; no Wails as mesmas ações são botões
+  useEffect(() => {
+    if (!backend) return;
+    const offs = [
+      backend.onNewBoard?.(() => void newBoard()),
+      backend.onImport?.(() => void doImport()),
+      backend.onExport?.(() => void doExport()),
+    ].filter(Boolean) as (() => void)[];
+    return () => offs.forEach((off) => off());
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const switchBoard = async (id: string) => {
+    if (id === s.boardId) return;
+    await flushNow();
+    await openBoard(id);
+  };
+
+  const rename = async (title: string) => {
+    store.setTitle(title);
+    await renameBoard(title);
+    setBoards((bs) => bs.map((b) => (b.id === s.boardId ? { ...b, title } : b)));
+  };
+
+  const center = () => {
+    const v = s.view;
+    return {
+      x: Math.round((window.innerWidth / 2 - 260 + v.x) / v.zoom / 10) - 13,
+      y: Math.round((window.innerHeight / 2 - 140 + v.y) / v.zoom / 10) - 2,
+    };
+  };
+
+  const addCard = () => {
+    const id = store.createElement({ type: 'card', ...center(), w: 26, content: { text: '' } });
+    if (id) {
+      store.setSelection([id]);
+      store.setEditing(id);
+    }
+  };
+
+  const addBoard = () => {
+    const id = store.createElement({
+      type: 'board',
+      ...center(),
+      w: 26,
+      h: 14,
+      content: { title: 'Novo quadro', icon: '🗂' },
+    });
+    if (id) store.setSelection([id]);
+  };
+
+  const addLink = () => setDialog({ kind: 'link', value: '' });
+  const addImage = async () => {
+    if (backend?.pickImage) {
+      const url = await backend.pickImage();
+      if (!url) return;
+      const id = store.createElement({ type: 'image', ...center(), w: 26, h: 20, content: { url } });
+      if (id) store.setSelection([id]);
+      return;
+    }
+    setDialog({ kind: 'image', value: '' });
+  };
+
+  const submitDialog = () => {
+    if (!dialog) return;
+    const value = dialog.value.trim();
+    setDialog(null);
+    if (!value) return;
+
+    if (dialog.kind === 'link') {
+      let title = value;
+      let host = '';
+      try {
+        const u = new URL(value);
+        host = u.host;
+        title = u.pathname === '/' ? u.host : u.host + u.pathname;
+      } catch {}
+      store.createElement({ type: 'link', ...center(), w: 26, content: { url: value, title, site: host } });
+      return;
+    }
+
+    store.createElement({ type: 'image', ...center(), w: 26, h: 20, content: { url: value } });
+  };
+
+  const statusLabel = isDesktop
+    ? s.status === 'offline'
+      ? 'não salvou'
+      : 'salvo'
+    : s.status === 'online'
+      ? 'ao vivo'
+      : s.status === 'connecting'
+        ? 'conectando'
+        : 'offline';
+
+  if (error) {
+    return (
+      <div className="fatal">
+        <h1>Não consegui abrir o quadro</h1>
+        <p>{error}</p>
+        <button className="btn" onClick={() => location.reload()}>
+          tentar de novo
+        </button>
+      </div>
+    );
+  }
+
+  return (
+    <div className="app">
+      <header className="topbar">
+        <div className="brand">
+          <span className="brand-mark">▚</span>
+          <span className="brand-name">mesa</span>
+        </div>
+
+        {isDesktop ? (
+          <span className="switcher-label" title="Trocar de quadro">🗂</span>
+        ) : null}
+        {isDesktop ? (
+          <select
+            className="board-select"
+            value={s.boardId ?? ''}
+            onChange={(e) => void switchBoard(e.target.value)}
+            title="Trocar de quadro"
+            disabled={!ready}
+          >
+            {boards.map((b) => (
+              <option key={b.id} value={b.id}>
+                {b.title}
+              </option>
+            ))}
+          </select>
+        ) : null}
+
+        <input
+          className="board-title"
+          value={s.title}
+          placeholder="Sem título"
+          onChange={(e) => store.setTitle(e.target.value)}
+          onBlur={(e) => void rename(e.target.value.trim() || 'Sem título')}
+          disabled={!ready}
+        />
+
+        <div className="topbar-actions">
+          <button className="btn ghost" onClick={addCard} title="Novo cartão">+ cartão</button>
+          <button className="btn ghost" onClick={addBoard} title="Novo quadro aninhado">+ quadro</button>
+          <button className="btn ghost" onClick={addLink} title="Novo link">+ link</button>
+          <button className="btn ghost" onClick={() => void addImage()} title="Nova imagem">+ imagem</button>
+          {isDesktop ? (
+            <>
+              <button className="btn ghost" onClick={() => void newBoard()} title="Novo quadro">+ pasta</button>
+              <button className="btn ghost" onClick={() => void doImport()} title="Importar quadro (.json)">importar</button>
+              <button className="btn ghost" onClick={() => void doExport()} title="Exportar quadro (.json)">exportar</button>
+            </>
+          ) : null}
+        </div>
+
+        <div className="topbar-right">
+          {!isDesktop && (
+            <div className="peers" title="Quem está neste quadro">
+              {s.peers.map((p) => (
+                <span key={p.userId} className="peer" style={{ background: p.color }} title={p.name}>
+                  {initials(p.name)}
+                </span>
+              ))}
+            </div>
+          )}
+          {isDesktop ? (
+            <button className="btn ghost small" onClick={() => void backend?.revealDataDir()} title={dataDir}>
+              pasta de dados
+            </button>
+          ) : (
+            <label className="me" title="Seu nome (aparece para os outros)">
+              <input
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                onBlur={() => {
+                  setUserName(name);
+                  location.reload();
+                }}
+              />
+            </label>
+          )}
+          <span className={`status status-${s.status}`}>
+            <i />
+            {statusLabel}
+          </span>
+        </div>
+      </header>
+
+      {ready ? <Canvas /> : <div className="booting">abrindo o quadro…</div>}
+
+      {dialog && (
+        <div className="dialog-backdrop" onPointerDown={() => setDialog(null)}>
+          <div className="dialog" onPointerDown={(e) => e.stopPropagation()}>
+            <h2>{dialog.kind === 'link' ? 'Novo link' : 'Nova imagem'}</h2>
+            <input
+              autoFocus
+              className="dialog-input"
+              placeholder={dialog.kind === 'link' ? 'https://…' : 'URL ou mesa-media://…'}
+              value={dialog.value}
+              onChange={(e) => setDialog({ ...dialog, value: e.target.value })}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') submitDialog();
+                if (e.key === 'Escape') setDialog(null);
+              }}
+            />
+            <p className="dialog-hint">
+              {dialog.kind === 'image'
+                ? 'Você também pode arrastar arquivos para o quadro ou colar uma imagem.'
+                : 'Duplo clique no cartão abre o link no navegador.'}
+            </p>
+            <div className="dialog-actions">
+              <button className="btn" onClick={() => setDialog(null)}>cancelar</button>
+              <button className="btn primary" onClick={submitDialog}>adicionar</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      <footer className="statusbar">
+        <span>seq {s.seq}</span>
+        <span>{Object.keys(s.elements).length} elementos</span>
+        <span>{Math.round(s.view.zoom * 100)}%</span>
+        <span className="spacer" />
+        <span className="datapath">{isDesktop ? dataDir : 'dados em ./data/mesa.db'}</span>
+      </footer>
+    </div>
+  );
+}

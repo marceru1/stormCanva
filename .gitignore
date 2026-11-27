@@ -1,0 +1,9 @@
+node_modules/
+frontend/dist/
+build/bin/
+data/
+backups/
+release/
+.chrome/
+*.log
+.DS_Store

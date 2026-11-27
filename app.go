@@ -1,0 +1,263 @@
+package main
+
+import (
+	"context"
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"net"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+
+	"github.com/wailsapp/wails/v2/pkg/runtime"
+
+	"mesa/internal/store"
+)
+
+// App é o que o frontend vê: cada método exportado vira uma função em window.go.main.App.
+type App struct {
+	ctx       context.Context
+	dataDir   string
+	mediaDir  string
+	mediaBase string
+	board     *store.Store
+}
+
+func NewApp() *App { return &App{} }
+
+// startup: chamado pelo Wails quando a janela abre.
+func (a *App) startup(ctx context.Context) {
+	a.ctx = ctx
+
+	base, err := os.UserConfigDir()
+	if err != nil || base == "" {
+		base, _ = os.UserHomeDir()
+	}
+	if err := a.initAt(filepath.Join(base, "mesa")); err != nil {
+		fmt.Println("[mesa] falha ao iniciar:", err)
+		return
+	}
+	fmt.Printf("[mesa] dados em %s\n", a.dataDir)
+}
+
+// initAt separa a inicialização do ciclo de vida do Wails: dá para testar
+// armazenamento e servidor de mídia sem abrir janela.
+func (a *App) initAt(dir string) error {
+	a.dataDir = dir
+	a.mediaDir = filepath.Join(dir, "media")
+
+	if err := os.MkdirAll(a.mediaDir, 0o755); err != nil {
+		return err
+	}
+	st, err := store.New(dir)
+	if err != nil {
+		return err
+	}
+	a.board = st
+	a.startMediaServer()
+	return nil
+}
+
+// startMediaServer serve os arquivos importados (arrastar/colar) por HTTP local.
+// Fica em 127.0.0.1 com porta aleatória; não expõe nada na rede.
+func (a *App) startMediaServer() {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		fmt.Println("[mesa] servidor de mídia desativado:", err)
+		return
+	}
+	mux := http.NewServeMux()
+	mux.Handle("/media/", http.StripPrefix("/media/", http.FileServer(http.Dir(a.mediaDir))))
+	a.mediaBase = "http://" + ln.Addr().String() + "/media/"
+	go func() {
+		if err := http.Serve(ln, mux); err != nil {
+			fmt.Println("[mesa] servidor de mídia encerrado:", err)
+		}
+	}()
+}
+
+// ---------- quadros ----------
+
+func (a *App) ListBoards() ([]store.BoardMeta, error) {
+	if a.board == nil {
+		return nil, errors.New("armazenamento indisponível")
+	}
+	return a.board.List()
+}
+
+func (a *App) CreateBoard(title string) (store.BoardDoc, error) {
+	if a.board == nil {
+		return store.BoardDoc{}, errors.New("armazenamento indisponível")
+	}
+	return a.board.Create(title)
+}
+
+func (a *App) LoadBoard(id string) (store.BoardDoc, error) {
+	if a.board == nil {
+		return store.BoardDoc{}, errors.New("armazenamento indisponível")
+	}
+	return a.board.Load(id)
+}
+
+func (a *App) SaveBoard(doc store.BoardDoc) (store.BoardMeta, error) {
+	if a.board == nil {
+		return store.BoardMeta{}, errors.New("armazenamento indisponível")
+	}
+	return a.board.Save(doc)
+}
+
+func (a *App) DeleteBoard(id string) error {
+	if a.board == nil {
+		return errors.New("armazenamento indisponível")
+	}
+	return a.board.Delete(id)
+}
+
+func (a *App) ExportBoard(id string) (string, error) {
+	if a.board == nil {
+		return "", errors.New("armazenamento indisponível")
+	}
+	doc, err := a.board.Load(id)
+	if err != nil {
+		return "", err
+	}
+	suggested := sanitizeFileName(doc.Title) + ".mesa.json"
+	path, err := runtime.SaveFileDialog(a.ctx, runtime.SaveDialogOptions{
+		Title:           "Exportar quadro",
+		DefaultFilename: suggested,
+		Filters:         []runtime.FileFilter{{DisplayName: "Quadro mesa", Pattern: "*.json"}},
+	})
+	if err != nil || path == "" {
+		return "", nil // cancelado
+	}
+	if err := a.board.ExportTo(id, path); err != nil {
+		return "", err
+	}
+	return path, nil
+}
+
+func (a *App) ImportBoard() (*store.BoardMeta, error) {
+	if a.board == nil {
+		return nil, errors.New("armazenamento indisponível")
+	}
+	path, err := runtime.OpenFileDialog(a.ctx, runtime.OpenDialogOptions{
+		Title:   "Importar quadro",
+		Filters: []runtime.FileFilter{{DisplayName: "Quadro mesa", Pattern: "*.json"}},
+	})
+	if err != nil || path == "" {
+		return nil, nil // cancelado
+	}
+	meta, err := a.board.ImportFrom(path)
+	if err != nil {
+		return nil, err
+	}
+	return &meta, nil
+}
+
+// ---------- mídia ----------
+
+// saveMedia grava bytes em <dados>/media e devolve a URL local.
+func (a *App) saveMedia(name string, raw []byte) (string, error) {
+	if a.mediaBase == "" {
+		return "", errors.New("servidor de mídia indisponível")
+	}
+	ext := strings.ToLower(filepath.Ext(name))
+	if len(ext) > 10 {
+		ext = ""
+	}
+	if ext == "" {
+		ext = ".bin"
+	}
+	file := randomName() + ext
+	if err := os.WriteFile(filepath.Join(a.mediaDir, file), raw, 0o644); err != nil {
+		return "", err
+	}
+	// caminho relativo: a porta do servidor muda a cada execução
+	return "media/" + file, nil
+}
+
+// MediaBase devolve a URL do servidor de mídia desta execução.
+// O frontend junta com o caminho relativo guardado no elemento.
+func (a *App) MediaBase() string { return a.mediaBase }
+
+// AddMedia recebe o arquivo em base64 (string) — usado por arrastar/colar.
+func (a *App) AddMedia(name string, dataBase64 string) (string, error) {
+	if i := strings.Index(dataBase64, ","); strings.HasPrefix(dataBase64, "data:") && i > 0 {
+		dataBase64 = dataBase64[i+1:]
+	}
+	raw, err := base64.StdEncoding.DecodeString(dataBase64)
+	if err != nil {
+		return "", fmt.Errorf("base64 inválido: %w", err)
+	}
+	return a.saveMedia(name, raw)
+}
+
+// PickImage abre o seletor de arquivos e importa PNG/JPEG/WebP/GIF do disco.
+func (a *App) PickImage() (string, error) {
+	if a.ctx == nil {
+		return "", errors.New("app não iniciado")
+	}
+	path, err := runtime.OpenFileDialog(a.ctx, runtime.OpenDialogOptions{
+		Title: "Importar imagem",
+		Filters: []runtime.FileFilter{
+			{DisplayName: "Imagens (PNG, JPEG, WebP, GIF)", Pattern: "*.png;*.jpg;*.jpeg;*.webp;*.gif"},
+		},
+	})
+	if err != nil || path == "" {
+		return "", nil // cancelado
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return "", err
+	}
+	return a.saveMedia(filepath.Base(path), raw)
+}
+
+// ---------- app ----------
+
+func (a *App) DataDir() string { return a.dataDir }
+
+func (a *App) RevealDataDir() {
+	if a.dataDir == "" {
+		return
+	}
+	_ = exec.Command("explorer.exe", a.dataDir).Start()
+}
+
+func (a *App) OpenExternal(url string) error {
+	lower := strings.ToLower(url)
+	if !strings.HasPrefix(lower, "http://") && !strings.HasPrefix(lower, "https://") {
+		return errors.New("só http(s)")
+	}
+	runtime.BrowserOpenURL(a.ctx, url)
+	return nil
+}
+
+func (a *App) Quit() {
+	runtime.Quit(a.ctx)
+}
+
+// ---------- util ----------
+
+func sanitizeFileName(title string) string {
+	if strings.TrimSpace(title) == "" {
+		return "quadro"
+	}
+	var b strings.Builder
+	for _, r := range title {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '-', r == '_', r == ' ':
+			b.WriteRune(r)
+		default:
+			if r > 127 {
+				b.WriteRune(r) // acentos valem em nome de arquivo no Windows
+			} else {
+				b.WriteRune('_')
+			}
+		}
+	}
+	return strings.TrimSpace(b.String())
+}

@@ -1,0 +1,277 @@
+import { useSyncExternalStore } from 'react';
+import type { Action, MnElement, Peer } from '../../shared/protocol.ts';
+
+export type View = { x: number; y: number; zoom: number };
+export type Status = 'connecting' | 'online' | 'offline';
+
+export type State = {
+  boardId: string | null;
+  title: string;
+  elements: Record<string, MnElement>;
+  seq: number;
+  status: Status;
+  peers: Peer[];
+  cursors: Record<string, { name: string; x: number; y: number; at: number }>;
+  selection: string[];
+  editing: string | null;
+  view: View;
+  mediaBase: string;
+};
+
+let state: State = {
+  boardId: null,
+  title: '',
+  elements: {},
+  seq: 0,
+  status: 'connecting',
+  peers: [],
+  cursors: {},
+  selection: [],
+  editing: null,
+  view: { x: 0, y: 0, zoom: 1 },
+  mediaBase: '',
+};
+
+const listeners = new Set<() => void>();
+let sender: (a: Action) => void = () => {};
+
+type Draft = { type: Action['type']; boardId: string; payload: any };
+const undoStack: Draft[] = [];
+const redoStack: Draft[] = [];
+
+export const getState = () => state;
+export const subscribe = (l: () => void) => {
+  listeners.add(l);
+  return () => {
+    listeners.delete(l);
+  };
+};
+export const useStore = () => useSyncExternalStore(subscribe, getState, getState);
+
+const notify = () => listeners.forEach((l) => l());
+const patch = (p: Partial<State>) => {
+  state = { ...state, ...p };
+  notify();
+};
+
+export const setSender = (fn: (a: Action) => void) => {
+  sender = fn;
+};
+export const setStatus = (status: Status) => patch({ status });
+export const setPeers = (peers: Peer[]) => patch({ peers });
+export const setSeq = (seq: number) => {
+  if (seq !== state.seq) patch({ seq });
+};
+export const setView = (view: View) => {
+  patch({ view });
+  scheduleViewSave();
+};
+
+export const setMediaBase = (mediaBase: string) => patch({ mediaBase });
+
+// guarda pan/zoom por quadro: ao reabrir, a câmera volta para onde estava
+let viewTimer = 0;
+function scheduleViewSave() {
+  if (!state.boardId) return;
+  if (viewTimer) clearTimeout(viewTimer);
+  viewTimer = window.setTimeout(() => {
+    viewTimer = 0;
+    try {
+      localStorage.setItem(`mesa.view.${state.boardId}`, JSON.stringify(state.view));
+    } catch {}
+  }, 200);
+}
+
+export function loadStoredView(boardId: string): View | null {
+  try {
+    const raw = localStorage.getItem(`mesa.view.${boardId}`);
+    if (!raw) return null;
+    const v = JSON.parse(raw) as View;
+    if (typeof v?.x === 'number' && typeof v?.y === 'number' && typeof v?.zoom === 'number') return v;
+  } catch {}
+  return null;
+}
+export const setSelection = (selection: string[]) => patch({ selection });
+export const setEditing = (editing: string | null) => patch({ editing });
+export const setTitle = (title: string) => patch({ title });
+export const setBoard = (boardId: string) => patch({ boardId });
+export const setCursor = (userId: string, name: string, x: number, y: number) =>
+  patch({ cursors: { ...state.cursors, [userId]: { name, x, y, at: Date.now() } } });
+
+export function loadSnapshot({ seq, title, elements }: { seq: number; title: string; elements: MnElement[] }) {
+  const map: Record<string, MnElement> = {};
+  for (const e of elements) map[e.id] = e;
+  undoStack.length = 0;
+  redoStack.length = 0;
+  state = { ...state, seq, title, elements: map, status: 'online', selection: [], editing: null };
+  notify();
+}
+
+// ---------- redução ----------
+
+function applyTo(elements: Record<string, MnElement>, a: Action): Record<string, MnElement> {
+  switch (a.type) {
+    case 'element.create': {
+      const el = a.payload.element;
+      const prev = elements[el.id];
+      return { ...elements, [el.id]: prev ? { ...prev, ...el, version: prev.version + 1 } : el };
+    }
+    case 'element.update': {
+      const el = elements[a.payload.id];
+      if (!el) return elements;
+      return { ...elements, [a.payload.id]: { ...el, content: { ...el.content, ...a.payload.content } } };
+    }
+    case 'element.resize': {
+      const el = elements[a.payload.id];
+      if (!el) return elements;
+      return { ...elements, [a.payload.id]: { ...el, w: a.payload.w, h: a.payload.h } };
+    }
+    case 'elements.move': {
+      const next = { ...elements };
+      for (const m of a.payload.moves) {
+        const el = next[m.id];
+        if (el) next[m.id] = { ...el, x: m.x, y: m.y };
+      }
+      return next;
+    }
+    case 'element.delete': {
+      const next = { ...elements };
+      delete next[a.payload.id];
+      return next;
+    }
+    default:
+      return elements;
+  }
+}
+
+function inverseDraft(a: Action): Draft | null {
+  const els = state.elements;
+  switch (a.type) {
+    case 'element.create':
+      return { type: 'element.delete', boardId: a.boardId, payload: { id: a.payload.element.id } };
+    case 'element.update': {
+      const el = els[a.payload.id];
+      if (!el) return null;
+      return { type: 'element.update', boardId: a.boardId, payload: { id: el.id, content: el.content } };
+    }
+    case 'element.resize': {
+      const el = els[a.payload.id];
+      if (!el) return null;
+      return {
+        type: 'element.resize',
+        boardId: a.boardId,
+        payload: { id: el.id, w: el.w ?? 26, h: el.h ?? 8 },
+      };
+    }
+    case 'elements.move': {
+      const moves = a.payload.moves
+        .map((m) => {
+          const el = els[m.id];
+          return el ? { id: m.id, x: el.x ?? 0, y: el.y ?? 0 } : null;
+        })
+        .filter(Boolean) as { id: string; x: number; y: number }[];
+      return moves.length ? { type: 'elements.move', boardId: a.boardId, payload: { moves } } : null;
+    }
+    case 'element.delete': {
+      const el = els[a.payload.id];
+      if (!el) return null;
+      return { type: 'element.create', boardId: a.boardId, payload: { element: el } };
+    }
+    default:
+      return null;
+  }
+}
+
+const replay = (d: Draft) => ({ id: crypto.randomUUID(), ...d }) as Action;
+
+/** Aplica local, registra undo e manda para a rede. */
+export function perform(a: Action) {
+  const inv = inverseDraft(a);
+  state = { ...state, elements: applyTo(state.elements, a) };
+  if (inv) {
+    undoStack.push(inv);
+    if (undoStack.length > 200) undoStack.shift();
+    redoStack.length = 0;
+  }
+  notify();
+  sender(a);
+}
+
+/** Ação vinda do servidor: aplica sem tocar na pilha de undo. */
+export function applyRemote(a: Action) {
+  state = { ...state, elements: applyTo(state.elements, a) };
+  notify();
+}
+
+export function undo() {
+  const d = undoStack.pop();
+  if (!d) return;
+  const a = replay(d);
+  const inv = inverseDraft(a);
+  state = { ...state, elements: applyTo(state.elements, a) };
+  if (inv) redoStack.push(inv);
+  notify();
+  sender(a);
+}
+
+export function redo() {
+  const d = redoStack.pop();
+  if (!d) return;
+  const a = replay(d);
+  const inv = inverseDraft(a);
+  state = { ...state, elements: applyTo(state.elements, a) };
+  if (inv) undoStack.push(inv);
+  notify();
+  sender(a);
+}
+
+// ---------- comandos de domínio ----------
+
+export function createElement(partial: Partial<MnElement> & { type: MnElement['type'] }): string | null {
+  const boardId = state.boardId;
+  if (!boardId) return null;
+  const el: MnElement = {
+    id: crypto.randomUUID(),
+    boardId,
+    parentId: null,
+    type: partial.type,
+    section: 'canvas',
+    x: 0,
+    y: 0,
+    w: 26,
+    h: null,
+    rank: `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`,
+    content: {},
+    version: 1,
+    ...partial,
+  };
+  perform({ id: crypto.randomUUID(), boardId, type: 'element.create', payload: { element: el } });
+  return el.id;
+}
+
+export function moveElements(moves: { id: string; x: number; y: number }[]) {
+  const boardId = state.boardId;
+  if (!boardId || !moves.length) return;
+  perform({ id: crypto.randomUUID(), boardId, type: 'elements.move', payload: { moves } });
+}
+
+export function resizeElement(id: string, w: number, h: number) {
+  const boardId = state.boardId;
+  if (!boardId) return;
+  perform({ id: crypto.randomUUID(), boardId, type: 'element.resize', payload: { id, w, h } });
+}
+
+export function updateContent(id: string, content: Record<string, unknown>) {
+  const boardId = state.boardId;
+  if (!boardId) return;
+  perform({ id: crypto.randomUUID(), boardId, type: 'element.update', payload: { id, content } });
+}
+
+export function deleteElements(ids: string[]) {
+  const boardId = state.boardId;
+  if (!boardId) return;
+  for (const id of ids) {
+    perform({ id: crypto.randomUUID(), boardId, type: 'element.delete', payload: { id } });
+  }
+  patch({ selection: [], editing: null });
+}
