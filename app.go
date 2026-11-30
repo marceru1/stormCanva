@@ -11,11 +11,15 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 
-	"mesa/internal/store"
+	"stormcanva/internal/store"
 )
+
+// mediaMaxAge é a idade mínima para a limpeza de mídia órfã no startup.
+const mediaMaxAge = 24 * time.Hour
 
 // App é o que o frontend vê: cada método exportado vira uma função em window.go.main.App.
 type App struct {
@@ -40,7 +44,28 @@ func (a *App) startup(ctx context.Context) {
 		fmt.Println("[mesa] falha ao iniciar:", err)
 		return
 	}
+	if removed, err := a.board.PruneMedia(a.mediaDir, mediaMaxAge, time.Now()); err != nil {
+		fmt.Println("[mesa] limpeza de mídia ignorada:", err)
+	} else if removed > 0 {
+		fmt.Printf("[mesa] %d arquivo(s) de mídia órfão(s) removido(s)\n", removed)
+	}
 	fmt.Printf("[mesa] dados em %s\n", a.dataDir)
+}
+
+// flushGrace é o tempo máximo que o fechamento espera pelo flush do renderer.
+const flushGrace = 150 * time.Millisecond
+
+// beforeClose dá ao renderer a chance de gravar a última edição antes de a
+// janela sumir: o transporte do frontend grava com debounce (~250ms), então
+// fechar logo após editar pode perder a gravação. WindowExecJS apenas enfileira
+// a chamada (não devolve resultado), por isso esperamos um tempo fixo e curto —
+// limite duro que nunca trava o fechamento se o JS não responder.
+func (a *App) beforeClose(_ context.Context) bool {
+	if a.ctx != nil {
+		runtime.WindowExecJS(a.ctx, "window.__mesaFlush && window.__mesaFlush()")
+		time.Sleep(flushGrace)
+	}
+	return true
 }
 
 // initAt separa a inicialização do ciclo de vida do Wails: dá para testar
