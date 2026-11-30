@@ -1,4 +1,4 @@
-module mesa
+module stormcanva
 
 go 1.26.0
 

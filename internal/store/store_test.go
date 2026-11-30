@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 // tempDir evita o cleanup estrito do t.TempDir no Windows (antivírus segura
@@ -144,6 +145,76 @@ func TestImportExport(t *testing.T) {
 	}
 	if _, err := s.ImportFrom(bad); err == nil {
 		t.Fatal("importar JSON sem elementos deveria falhar")
+	}
+}
+
+func TestPruneMediaKeepsReferencedAndFresh(t *testing.T) {
+	dir := tempDir(t)
+	s, err := New(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	media := filepath.Join(dir, "media")
+	if err := os.MkdirAll(media, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	doc, err := s.Create("com imagem")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const referenced = "aaaaaaaaaaaaaaaaaaaaaaaa.png"
+	doc.Elements = []any{
+		map[string]any{"id": "img", "type": "image", "content": map[string]any{"url": "media/" + referenced}},
+	}
+	if _, err := s.Save(doc); err != nil {
+		t.Fatal(err)
+	}
+
+	now := time.Now()
+	old := now.Add(-48 * time.Hour)
+	files := map[string]time.Time{
+		referenced:                     old, // referenciada: fica
+		"bbbbbbbbbbbbbbbbbbbbbbbb.png": old, // órfã antiga: sai
+		"cccccccccccccccccccccccc.png": now, // órfã recente: fica
+		"nao-e-nosso.txt":              old, // nome estranho: intocável
+	}
+	for name, mt := range files {
+		p := filepath.Join(media, name)
+		if err := os.WriteFile(p, []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(p, mt, mt); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	removed, err := s.PruneMedia(media, 24*time.Hour, now)
+	if err != nil {
+		t.Fatalf("PruneMedia: %v", err)
+	}
+	if removed != 1 {
+		t.Fatalf("removeu %d arquivo(s), queria 1", removed)
+	}
+	for _, keep := range []string{referenced, "cccccccccccccccccccccccc.png", "nao-e-nosso.txt"} {
+		if _, err := os.Stat(filepath.Join(media, keep)); err != nil {
+			t.Fatalf("%s não deveria ter sido apagado: %v", keep, err)
+		}
+	}
+	orphan := filepath.Join(media, "bbbbbbbbbbbbbbbbbbbbbbbb.png")
+	if _, err := os.Stat(orphan); !os.IsNotExist(err) {
+		t.Fatal("órfã antiga deveria ter sido apagada")
+	}
+}
+
+func TestPruneMediaMissingDirIsNoop(t *testing.T) {
+	s, err := New(tempDir(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	removed, err := s.PruneMedia(filepath.Join(s.DataDir(), "sem-media"), time.Hour, time.Now())
+	if err != nil || removed != 0 {
+		t.Fatalf("removed=%d err=%v, queria 0 e nil", removed, err)
 	}
 }
 

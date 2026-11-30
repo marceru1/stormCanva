@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/base64"
 	"io"
 	"net/http"
@@ -26,6 +27,13 @@ func newTestApp(t *testing.T) *App {
 		t.Fatalf("initAt: %v", err)
 	}
 	return a
+}
+
+func TestBeforeCloseReleasesWindowWithoutContext(t *testing.T) {
+	a := newTestApp(t) // initAt não define a.ctx (não há janela)
+	if !a.beforeClose(context.Background()) {
+		t.Fatal("beforeClose deveria liberar o fechamento")
+	}
 }
 
 func TestAddMediaWritesAndServes(t *testing.T) {

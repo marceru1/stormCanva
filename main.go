@@ -4,10 +4,8 @@ package main
 import (
 	"context"
 	"crypto/rand"
-	"embed"
 	"encoding/hex"
 	"fmt"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"sync/atomic"
@@ -49,9 +47,6 @@ func aviso(titulo, texto string) {
 
 var procMessageBox = windows.NewLazySystemDLL("user32.dll").NewProc("MessageBoxW")
 
-//go:embed all:frontend/dist
-var embedded embed.FS
-
 // ensureSingleInstance evita duas janelas escrevendo no mesmo arquivo de quadro.
 // (mutex nomeado do Windows; some quando o processo morre)
 func ensureSingleInstance() bool {
@@ -82,13 +77,22 @@ Se você não vê a janela, procure na barra de tarefas.`)
 	}
 	logStart("instância única ok")
 
-	dist, err := fs.Sub(embedded, "frontend/dist")
+	dist, err := assetFS()
 	if err != nil {
-		logStart("assets ausentes: %v", err)
-		aviso("mesa", `A interface não foi encontrada no executável.
+		if assetsEmbedded {
+			logStart("assets ausentes: %v", err)
+			aviso("Storm Canva", `A interface não foi encontrada no executável.
 
-Rode: npm run wails:build`)
-		return
+`+err.Error()+`
+
+Rode: npm run build && wails build`)
+			return
+		}
+		// wails dev: quem serve a interface é o Vite (frontend:dev:serverUrl).
+		// O FS abaixo só evita um AssetServer nulo; se o dist não existir, o
+		// Vite continua entregando tudo.
+		logStart("sem assets embutidos (modo dev): %v", err)
+		dist = os.DirFS(filepath.Join("frontend", "dist"))
 	}
 
 	app := NewApp()
@@ -104,6 +108,7 @@ Rode: npm run wails:build`)
 		AssetServer:      &assetserver.Options{Assets: dist},
 		OnStartup:        app.startup,
 		OnDomReady:       func(ctx context.Context) { domReady.Store(true); logStart("janela pronta") },
+		OnBeforeClose:    app.beforeClose,
 		OnShutdown:       func(ctx context.Context) { logStart("encerrado") },
 		Bind:             []interface{}{app},
 	})

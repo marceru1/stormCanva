@@ -19,6 +19,9 @@ import (
 
 var idPattern = regexp.MustCompile(`^[0-9a-fA-F-]{36}$`)
 
+// mediaNamePattern reconhece só os nomes que o app gera (12 bytes em hex + ext).
+var mediaNamePattern = regexp.MustCompile(`^[0-9a-f]{24}\.[a-z0-9]{1,10}$`)
+
 type BoardMeta struct {
 	ID        string `json:"id"`
 	Title     string `json:"title"`
@@ -48,7 +51,7 @@ func New(dataDir string) (*Store, error) {
 	return s, nil
 }
 
-func (s *Store) DataDir() string  { return s.dir }
+func (s *Store) DataDir() string   { return s.dir }
 func (s *Store) boardsDir() string { return filepath.Join(s.dir, "boards") }
 
 func (s *Store) path(id string) (string, error) {
@@ -233,6 +236,57 @@ func (s *Store) ImportFrom(path string) (BoardMeta, error) {
 		return BoardMeta{}, err
 	}
 	return BoardMeta{ID: doc.ID, Title: doc.Title, Seq: doc.Seq, UpdatedAt: doc.UpdatedAt, Elements: len(doc.Elements)}, nil
+}
+
+// PruneMedia apaga de mediaDir arquivos antigos que nenhum quadro referencia.
+// Conservador de propósito: só toca em nomes com a cara dos arquivos que o app
+// grava, exige idade maior que maxAge e, se não conseguir ler qualquer arquivo
+// de boards/ (inclusive .bak/.tmp), aborta sem apagar nada.
+func (s *Store) PruneMedia(mediaDir string, maxAge time.Duration, now time.Time) (int, error) {
+	entries, err := os.ReadDir(mediaDir)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return 0, nil
+		}
+		return 0, err
+	}
+
+	boardEntries, err := os.ReadDir(s.boardsDir())
+	if err != nil {
+		return 0, err
+	}
+	var refs strings.Builder
+	for _, b := range boardEntries {
+		if b.IsDir() {
+			continue
+		}
+		raw, err := os.ReadFile(filepath.Join(s.boardsDir(), b.Name()))
+		if err != nil {
+			return 0, err
+		}
+		refs.Write(raw)
+	}
+	content := refs.String()
+
+	cutoff := now.Add(-maxAge)
+	removed := 0
+	for _, e := range entries {
+		if e.IsDir() || !mediaNamePattern.MatchString(e.Name()) {
+			continue
+		}
+		info, err := e.Info()
+		if err != nil || !info.Mode().IsRegular() || !info.ModTime().Before(cutoff) {
+			continue
+		}
+		if strings.Contains(content, e.Name()) {
+			continue // em uso: nunca apaga
+		}
+		if err := os.Remove(filepath.Join(mediaDir, e.Name())); err != nil {
+			continue
+		}
+		removed++
+	}
+	return removed, nil
 }
 
 func (s *Store) ExportTo(id, path string) error {
