@@ -191,6 +191,8 @@ export function CodeView({
           )}
         </pre>
 
+        {!editing && !code && <span className="code-empty">cole ou escreva o código…</span>}
+
         {!editing && !highlightable && (
           <span className="code-warn">
             {codeLineCount(code)} linhas · destaque desligado acima de 2000

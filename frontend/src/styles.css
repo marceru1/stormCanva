@@ -502,6 +502,16 @@ body {
   user-select: text;
 }
 
+.code-empty {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  color: #b6afa4;
+  font-size: 12px;
+  pointer-events: none;
+}
+
 .code-warn {
   position: absolute;
   right: 8px;
