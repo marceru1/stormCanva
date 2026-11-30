@@ -1,6 +1,7 @@
 import { useEffect, useRef, type PointerEvent as ReactPointerEvent } from 'react';
 import type { MnElement } from './protocol.ts';
 import { GU } from './geometry.ts';
+import { TodoView } from './TodoView.tsx';
 
 type Props = {
   el: MnElement;
@@ -14,6 +15,8 @@ type Props = {
   onDoubleClick: () => void;
   onResizeStart: (e: ReactPointerEvent) => void;
   onCommitText: (text: string) => void;
+  onUpdateContent: (content: Record<string, unknown>) => void;
+  onConsumeEditing: () => void;
 };
 
 const textOf = (el: MnElement) => String(el.content.text ?? '');
@@ -30,6 +33,8 @@ export function ElementView({
   onDoubleClick,
   onResizeStart,
   onCommitText,
+  onUpdateContent,
+  onConsumeEditing,
 }: Props) {
   const editableRef = useRef<HTMLDivElement>(null);
   // texto corrente do contentEditable, alimentado por onInput: é a fonte da verdade
@@ -56,7 +61,9 @@ export function ElementView({
   // clique em outro elemento/botão, menu de contexto, troca de quadro) comita aqui.
   // Não depender do blur do browser: o setEditing(null) re-renderiza com
   // contentEditable={false} antes de o blur disparar, e ele nunca chega.
+  // Vale só para o cartão de texto: `todo` tem edição própria no TodoView.
   useEffect(() => {
+    if (el.type !== 'card') return;
     if (editing) {
       editingRef.current = true;
       draftRef.current = editableRef.current?.textContent ?? textOf(el);
@@ -73,6 +80,7 @@ export function ElementView({
   commitRef.current = onCommitText;
   useEffect(
     () => () => {
+      if (el.type !== 'card') return;
       if (!editingRef.current) return;
       editingRef.current = false;
       commitRef.current(readText());
@@ -168,6 +176,15 @@ export function ElementView({
           <span className="link-site">{safeHost(String(el.content.url ?? ''))}</span>
           <span className="link-title">{String(el.content.title ?? el.content.url ?? 'link')}</span>
         </div>
+      )}
+
+      {el.type === 'todo' && (
+        <TodoView
+          el={el}
+          editing={editing}
+          onUpdateContent={onUpdateContent}
+          onConsumeEditing={onConsumeEditing}
+        />
       )}
 
       {selected && <div className="resize-handle" onPointerDown={onResizeStart} />}

@@ -216,10 +216,19 @@ export function Canvas() {
     const onKey = (e: KeyboardEvent) => {
       const state = store.getState();
       const target = e.target as HTMLElement | null;
+      const tag = target?.tagName;
+      // checkbox/radio/botão não são "digitação": neles o Ctrl+Z deve desfazer o
+      // quadro (é o que faz o undo do último toggle de tarefa funcionar).
+      const isTextField =
+        tag === 'INPUT' &&
+        !['checkbox', 'radio', 'button', 'submit', 'reset', 'file', 'range', 'color'].includes(
+          (target as HTMLInputElement).type,
+        );
       const typing =
         state.editing !== null ||
-        target?.tagName === 'INPUT' ||
-        target?.tagName === 'TEXTAREA' ||
+        isTextField ||
+        tag === 'TEXTAREA' ||
+        tag === 'SELECT' ||
         target?.isContentEditable === true;
 
       if (e.key === 'Escape') {
@@ -474,6 +483,13 @@ export function Canvas() {
             }}
             onResizeStart={(e) => onResizeStart(e, el.id)}
             onCommitText={(text) => commitText(el.id, text)}
+            onUpdateContent={(content) => {
+              // um flush de desmonte pode chegar depois de troca de quadro/remoção
+              if (store.getState().elements[el.id]) store.updateContent(el.id, content);
+            }}
+            onConsumeEditing={() => {
+              if (store.getState().editing !== null) store.setEditing(null);
+            }}
           />
         ))}
       </div>
