@@ -22,6 +22,10 @@ export function ExportBoard(arg1) {
   return window['go']['main']['App']['ExportBoard'](arg1);
 }
 
+export function FetchLinkPreview(arg1) {
+  return window['go']['main']['App']['FetchLinkPreview'](arg1);
+}
+
 export function ImportBoard() {
   return window['go']['main']['App']['ImportBoard']();
 }

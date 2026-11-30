@@ -1,6 +1,13 @@
 import { useEffect, useRef, type PointerEvent as ReactPointerEvent } from 'react';
 import type { MnElement } from './protocol.ts';
 import { GU } from './geometry.ts';
+import {
+  linkPreviewOf,
+  previewFaviconSrc,
+  previewHost,
+  previewImageSrc,
+  resolveMediaUrl,
+} from './preview.ts';
 
 type Props = {
   el: MnElement;
@@ -112,6 +119,12 @@ export function ElementView({
     onDoubleClick,
   };
 
+  // preview só existe em link e depois que o usuário pediu a busca
+  const preview = el.type === 'link' ? linkPreviewOf(el.content) : null;
+  const previewImage = preview ? previewImageSrc(preview, mediaBase) : '';
+  const previewFavicon = preview ? previewFaviconSrc(preview, mediaBase) : '';
+  const previewSite = preview ? previewHost(preview, String(el.content.url ?? '')) : '';
+
   return (
     <div {...common} data-id={el.id}>
       {el.type === 'card' && (
@@ -151,7 +164,7 @@ export function ElementView({
       {el.type === 'image' && (
         <div className="media-face">
           {el.content.url ? (
-            <img src={resolveMedia(String(el.content.url), mediaBase)} alt="" draggable={false} />
+            <img src={resolveMediaUrl(String(el.content.url), mediaBase)} alt="" draggable={false} />
           ) : (
             <span className="media-empty">imagem</span>
           )}
@@ -163,21 +176,37 @@ export function ElementView({
         </div>
       )}
 
-      {el.type === 'link' && (
-        <div className="link-face">
-          <span className="link-site">{safeHost(String(el.content.url ?? ''))}</span>
-          <span className="link-title">{String(el.content.title ?? el.content.url ?? 'link')}</span>
-        </div>
-      )}
+      {el.type === 'link' &&
+        (preview ? (
+          <div className="link-face link-preview">
+            {previewImage ? (
+              <div className="link-preview-media">
+                <img src={previewImage} alt="" draggable={false} />
+              </div>
+            ) : null}
+            <div className="link-preview-body">
+              <span className="link-site">
+                {previewFavicon ? (
+                  <img className="link-favicon" src={previewFavicon} alt="" draggable={false} />
+                ) : null}
+                {previewSite}
+              </span>
+              <span className="link-title">
+                {preview.title || String(el.content.title ?? el.content.url ?? 'link')}
+              </span>
+              {preview.description ? <span className="link-desc">{preview.description}</span> : null}
+            </div>
+          </div>
+        ) : (
+          <div className="link-face">
+            <span className="link-site">{safeHost(String(el.content.url ?? ''))}</span>
+            <span className="link-title">{String(el.content.title ?? el.content.url ?? 'link')}</span>
+          </div>
+        ))}
 
       {selected && <div className="resize-handle" onPointerDown={onResizeStart} />}
     </div>
   );
-}
-
-function resolveMedia(url: string, base?: string) {
-  if (url.startsWith('media/') && base) return base + url.slice('media/'.length);
-  return url;
 }
 
 function safeHost(url: string) {
