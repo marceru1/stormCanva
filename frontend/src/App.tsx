@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Canvas } from './Canvas.tsx';
 import * as store from './store.ts';
-import { backend, isDesktop, type BoardMeta } from './platform.ts';
+import { backend, type BoardMeta } from './platform.ts';
 import {
   createBoard,
   exportBoard,
@@ -10,24 +10,13 @@ import {
   listBoards,
   openBoard,
   renameBoard,
-  setUserName,
-  userName,
 } from './transport.ts';
-
-const initials = (name: string) =>
-  name
-    .split(/\s+/)
-    .filter(Boolean)
-    .slice(0, 2)
-    .map((p) => p[0]!.toUpperCase())
-    .join('');
 
 export function App() {
   const s = store.useStore();
   const [boards, setBoards] = useState<BoardMeta[]>([]);
   const [ready, setReady] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [name, setName] = useState(userName);
   const [dataDir, setDataDir] = useState('');
   const [dialog, setDialog] = useState<{ kind: 'link' | 'image'; value: string } | null>(null);
 
@@ -37,9 +26,7 @@ export function App() {
         const list = await listBoards();
         setBoards(list);
 
-        let id = isDesktop
-          ? localStorage.getItem('mesa.lastBoard')
-          : location.hash.match(/#\/b\/([0-9a-fA-F-]{36})/)?.[1];
+        let id = localStorage.getItem('mesa.lastBoard');
 
         if (!id || !list.some((b) => b.id === id)) id = list[0]?.id;
 
@@ -49,7 +36,6 @@ export function App() {
           id = meta.id;
         }
 
-        if (!isDesktop) history.replaceState(null, '', `#/b/${id}`);
         if (backend?.mediaBase) store.setMediaBase(await backend.mediaBase());
         await openBoard(id);
         if (backend) setDataDir(await backend.dataDir());
@@ -62,18 +48,25 @@ export function App() {
   }, []);
 
   useEffect(() => {
-    document.title = s.title ? `${s.title} · mesa` : 'mesa';
+    document.title = s.title ? `Storm Canva · ${s.title}` : 'Storm Canva';
   }, [s.title]);
 
   // flush ao fechar a janela (o processo principal espera)
   useEffect(() => {
     const w = window as unknown as { __mesaFlush?: () => Promise<void> };
     w.__mesaFlush = flushNow;
-    const onBlur = () => void flushNow();
-    window.addEventListener('blur', onBlur);
+    const onFlush = () => void flushNow();
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden') void flushNow();
+    };
+    window.addEventListener('blur', onFlush);
+    window.addEventListener('pagehide', onFlush);
+    document.addEventListener('visibilitychange', onVisibility);
     return () => {
       delete w.__mesaFlush;
-      window.removeEventListener('blur', onBlur);
+      window.removeEventListener('blur', onFlush);
+      window.removeEventListener('pagehide', onFlush);
+      document.removeEventListener('visibilitychange', onVisibility);
     };
   }, []);
 
@@ -182,15 +175,7 @@ export function App() {
     store.createElement({ type: 'image', ...center(), w: 26, h: 20, content: { url: value } });
   };
 
-  const statusLabel = isDesktop
-    ? s.status === 'offline'
-      ? 'não salvou'
-      : 'salvo'
-    : s.status === 'online'
-      ? 'ao vivo'
-      : s.status === 'connecting'
-        ? 'conectando'
-        : 'offline';
+  const statusLabel = s.status === 'offline' ? 'não salvou' : 'salvo';
 
   if (error) {
     return (
@@ -209,27 +194,23 @@ export function App() {
       <header className="topbar">
         <div className="brand">
           <span className="brand-mark">▚</span>
-          <span className="brand-name">mesa</span>
+          <span className="brand-name">Storm Canva</span>
         </div>
 
-        {isDesktop ? (
-          <span className="switcher-label" title="Trocar de quadro">🗂</span>
-        ) : null}
-        {isDesktop ? (
-          <select
-            className="board-select"
-            value={s.boardId ?? ''}
-            onChange={(e) => void switchBoard(e.target.value)}
-            title="Trocar de quadro"
-            disabled={!ready}
-          >
-            {boards.map((b) => (
-              <option key={b.id} value={b.id}>
-                {b.title}
-              </option>
-            ))}
-          </select>
-        ) : null}
+        <span className="switcher-label" title="Trocar de quadro">🗂</span>
+        <select
+          className="board-select"
+          value={s.boardId ?? ''}
+          onChange={(e) => void switchBoard(e.target.value)}
+          title="Trocar de quadro"
+          disabled={!ready}
+        >
+          {boards.map((b) => (
+            <option key={b.id} value={b.id}>
+              {b.title}
+            </option>
+          ))}
+        </select>
 
         <input
           className="board-title"
@@ -245,41 +226,15 @@ export function App() {
           <button className="btn ghost" onClick={addBoard} title="Novo quadro aninhado">+ quadro</button>
           <button className="btn ghost" onClick={addLink} title="Novo link">+ link</button>
           <button className="btn ghost" onClick={() => void addImage()} title="Nova imagem">+ imagem</button>
-          {isDesktop ? (
-            <>
-              <button className="btn ghost" onClick={() => void newBoard()} title="Novo quadro">+ pasta</button>
-              <button className="btn ghost" onClick={() => void doImport()} title="Importar quadro (.json)">importar</button>
-              <button className="btn ghost" onClick={() => void doExport()} title="Exportar quadro (.json)">exportar</button>
-            </>
-          ) : null}
+          <button className="btn ghost" onClick={() => void newBoard()} title="Novo quadro">+ pasta</button>
+          <button className="btn ghost" onClick={() => void doImport()} title="Importar quadro (.json)">importar</button>
+          <button className="btn ghost" onClick={() => void doExport()} title="Exportar quadro (.json)">exportar</button>
         </div>
 
         <div className="topbar-right">
-          {!isDesktop && (
-            <div className="peers" title="Quem está neste quadro">
-              {s.peers.map((p) => (
-                <span key={p.userId} className="peer" style={{ background: p.color }} title={p.name}>
-                  {initials(p.name)}
-                </span>
-              ))}
-            </div>
-          )}
-          {isDesktop ? (
-            <button className="btn ghost small" onClick={() => void backend?.revealDataDir()} title={dataDir}>
-              pasta de dados
-            </button>
-          ) : (
-            <label className="me" title="Seu nome (aparece para os outros)">
-              <input
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                onBlur={() => {
-                  setUserName(name);
-                  location.reload();
-                }}
-              />
-            </label>
-          )}
+          <button className="btn ghost small" onClick={() => void backend?.revealDataDir()} title={dataDir}>
+            pasta de dados
+          </button>
           <span className={`status status-${s.status}`}>
             <i />
             {statusLabel}
@@ -322,7 +277,7 @@ export function App() {
         <span>{Object.keys(s.elements).length} elementos</span>
         <span>{Math.round(s.view.zoom * 100)}%</span>
         <span className="spacer" />
-        <span className="datapath">{isDesktop ? dataDir : 'dados em ./data/mesa.db'}</span>
+        <span className="datapath">{dataDir}</span>
       </footer>
     </div>
   );

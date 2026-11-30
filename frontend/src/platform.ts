@@ -1,4 +1,4 @@
-import type { MnElement } from '../../shared/protocol.ts';
+import type { MnElement } from './protocol.ts';
 
 export type BoardMeta = { id: string; title: string; seq: number; updatedAt: string; elements?: number };
 export type BoardDoc = {
@@ -10,15 +10,10 @@ export type BoardDoc = {
   updatedAt?: string;
 };
 
-/**
- * Backend de desktop. Duas implementações possíveis, mesmo contrato:
- *  - Wails:    window.go.main.App (bindings gerados pelo Go)
- *  - Electron: window.mesa (preload com IPC)
- * Sem nenhum dos dois, o app roda no modo servidor (HTTP + WebSocket).
- */
+/** Backend de desktop (Wails: window.go.main.App, bindings gerados pelo Go). */
 export type DesktopBackend = {
   isDesktop: true;
-  kind: 'wails' | 'electron';
+  kind: 'wails';
   listBoards(): Promise<BoardMeta[]>;
   createBoard(title: string): Promise<BoardDoc>;
   loadBoard(id: string): Promise<BoardDoc>;
@@ -41,18 +36,6 @@ type WailsApp = Record<string, (...args: any[]) => Promise<any>>;
 
 const wailsApp: WailsApp | undefined = (window as unknown as { go?: { main?: { App?: WailsApp } } }).go
   ?.main?.App;
-
-type ElectronApi = Omit<
-  DesktopBackend,
-  'kind' | 'isDesktop' | 'onNewBoard' | 'onImport' | 'onExport'
-> & {
-  isDesktop: true;
-  onNewBoard: (cb: () => void) => () => void;
-  onImport: (cb: () => void) => () => void;
-  onExport: (cb: () => void) => () => void;
-};
-
-const electron = (window as unknown as { mesa?: ElectronApi }).mesa;
 
 const toBase64 = (bytes: Uint8Array): string => {
   let binary = '';
@@ -81,9 +64,6 @@ export const backend: DesktopBackend | undefined = wailsApp
       revealDataDir: () => wailsApp.RevealDataDir(),
       openExternal: (url) => wailsApp.OpenExternal(url),
     }
-  : electron
-    ? { ...electron, kind: 'electron' }
-    : undefined;
+  : undefined;
 
 export const isDesktop = Boolean(backend);
-export const runtimeKind: 'wails' | 'electron' | 'web' = backend?.kind ?? 'web';

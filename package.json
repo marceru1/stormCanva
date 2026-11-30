@@ -3,24 +3,20 @@
   "private": true,
   "type": "module",
   "workspaces": [
-    "server",
     "frontend"
   ],
   "scripts": {
-    "dev": "node scripts/dev.mjs",
     "build": "npm run build -w frontend",
-    "start": "node server/src/server.ts",
-    "smoke": "node scripts/smoke.mjs",
-    "seed": "node scripts/seed.mjs",
     "seed:desktop": "node scripts/seed-desktop.mjs",
     "wails:dev": "wails dev",
     "wails:build": "wails build",
     "wails:run": "build/bin/stormCanva.exe",
     "test:go": "go test ./...",
-    "test:web": "npm run test:geo -w frontend"
+    "test:web": "npm run test:geo -w frontend",
+    "typecheck": "tsc -p frontend/tsconfig.json --noEmit",
+    "test": "npm run test:go && npm run test:web"
   },
   "version": "0.2.0",
-  "main": "desktop/src/main.cjs",
   "description": "Storm Canva — quadro visual local-first, offline, em Go/Wails",
   "author": "marcelo"
 }

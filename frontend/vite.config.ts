@@ -7,12 +7,8 @@ export default defineConfig({
     host: '127.0.0.1',
     port: 5173,
     fs: { allow: ['..'] },
-    proxy: {
-      '/api': 'http://127.0.0.1:4000',
-      '/ws': { target: 'ws://127.0.0.1:4000', ws: true },
-    },
   },
-  // caminhos relativos: o mesmo build roda em http (servidor) e em file:// (Electron)
+  // caminhos relativos: o build é servido pelo Wails (WebView2)
   base: './',
   build: { outDir: 'dist', emptyOutDir: true },
 });
