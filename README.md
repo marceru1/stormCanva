@@ -1,6 +1,6 @@
 # Storm Canva
 
-**Um quadro visual local-first para notas, imagens e links — um `.exe` de ~12 MB que funciona sem internet.**
+**Um quadro visual local-first para notas, imagens e links — um `.exe` de ~12,4 MB que funciona sem internet.**
 
 Sem conta, sem servidor, sem assinatura. Seus quadros ficam em arquivos na sua máquina.
 
@@ -19,24 +19,17 @@ Sem conta, sem servidor, sem assinatura. Seus quadros ficam em arquivos na sua m
 - A câmera (pan/zoom) volta onde estava ao reabrir cada quadro.
 - Importar/exportar quadro em `.json`.
 
-### Dois modos no mesmo código
-
-| Modo | Como roda | Para quê |
-|---|---|---|
-| **Desktop** | Go + Wails (WebView2), binário único | Uso pessoal, 100% offline |
-| **Servidor (LAN)** | Node + SQLite + WebSocket | Vários dispositivos/pessoas no mesmo quadro |
-
 ---
 
 ## Rodar o executável (Windows)
 
-1. Baixe `stormCanva.exe` (12 MB, não precisa instalar).
+1. Baixe `stormCanva.exe` (~12,4 MB, não precisa instalar).
 2. Duplo clique. Se o Windows avisar **"O Windows protegeu o computador"**: **Mais informações → Executar assim mesmo** (o binário não tem assinatura paga).
 3. Precisa de **Windows 10/11 64 bits** e do **WebView2 Runtime**:
    - Windows 11 já vem com ele;
    - Windows 10 quase sempre tem (vem com o Edge). Se o app não abrir, instale o [WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/).
 
-Os quadros ficam em `%APPDATA%\mesa\` (`boards\` em JSON + `media\` com as imagens copiadas). O nome interno da pasta continua `mesa`.
+Os quadros ficam em `%APPDATA%\mesa\` (`boards\` em JSON + `media\` com as imagens copiadas). A pasta se chama `mesa` mesmo com o produto chamado **Storm Canva** — é intencional: manter o caminho histórico evita quebrar quadros já existentes.
 
 Para levar os quadros para outro PC: feche o app e copie `%APPDATA%\mesa\boards` (e `media`) para o mesmo caminho lá.
 
@@ -44,35 +37,40 @@ Para levar os quadros para outro PC: feche o app e copie `%APPDATA%\mesa\boards`
 
 ## Rodar do código
 
-Pré-requisitos: **Go 1.23+**, **Node 20+**, **Wails v2**.
+Pré-requisitos: **Go 1.26+** (é o que o `go.mod` declara), **Node 24+** e **Wails v2**.
 
 ```bash
 npm install
-npm run wails:build     # gera build/bin/stormCanva.exe
+npm run wails:build     # builda o frontend e gera build/bin/stormCanva.exe (~12,4 MB)
 npm run wails:run       # executa
 npm run wails:dev       # desenvolvimento com hot reload
 ```
 
-Testes:
+**A ordem importa:** o `main.go` embute `frontend/dist/` com `//go:embed`, e esse diretório é gitignored. Num clone limpo, `go test ./...` só compila depois de `npm run build`:
 
 ```bash
-go test ./...           # backend (armazenamento, mídia, PNG/JPEG)
+npm run build           # gera frontend/dist/
+go test ./...           # sem o dist, o pacote main não compila
+npm run wails:build     # roda o build do frontend antes de compilar o Go
+```
+
+O `wails.json` aponta `frontend:build` para `npm run build`, então `npm run wails:build` já builda o front antes do Go. Com o `dist` pronto, `wails build -s` pula a etapa do frontend e reaproveita o que existe.
+
+Verificação:
+
+```bash
+npm run build           # frontend (Vite)
+npm run typecheck       # tsc --noEmit em frontend/tsconfig.json
+npm run test:go         # backend (armazenamento, mídia, PNG/JPEG)
 npm run test:web        # geometria de colisão
+npm test                # test:go + test:web
 ```
 
-### Modo servidor (LAN, colaboração)
+Para criar um quadro de demonstração direto na pasta de dados do desktop (com o app fechado):
 
 ```bash
-npm install
-npm run dev             # Vite em :5173 + API em :4000
-# ou
-npm run build && npm start
+npm run seed:desktop
 ```
-
-- Dados em `data/mesa.db` (SQLite).
-- Sincronização por **ações** com `seq` por quadro, ack e reconexão.
-- `npm run smoke` roda o teste de protocolo; `npm run seed` cria um quadro demo.
-- **Sem autenticação**: use só em rede local confiável.
 
 ---
 
@@ -86,9 +84,9 @@ frontend/                    React + Vite + TypeScript (canvas em DOM)
   src/ElementView.tsx        cartão / quadro / imagem / link
   src/geometry.ts            grid units + colisão (com testes)
   src/store.ts               estado, undo/redo, câmera por quadro
-shared/protocol.ts           contrato de tipos entre os modos
-server/                      modo servidor (Node + SQLite + WebSocket)
-scripts/                     dev, seed, smoke, testes
+  src/protocol.ts            modelo de dados (elementos e ações)
+  src/transport.ts           salvamento local com debounce
+scripts/                     seed-desktop (quadro demo)
 build/windows/               assets do build Wails
 ```
 
@@ -104,9 +102,8 @@ build/windows/               assets do build Wails
 
 ## Status e limites
 
-- Sem autenticação e sem criptografia — é um app pessoal.
-- Sem colaboração no modo desktop (a versão servidor tem).
-- Texto é "último a vencer"; CRDT (Yjs) está no roadmap.
+- Sem autenticação e sem criptografia — é um app pessoal, offline.
+- Texto é "último a vencer".
 - Quadros aninhados aparecem como bloco (abrir/entrar ainda não).
 - Sem instalador nem auto-update: é um `.exe` portátil.
 - Sem exportação para PNG/PDF ainda.
@@ -114,10 +111,9 @@ build/windows/               assets do build Wails
 ### Roadmap
 
 1. abrir quadros aninhados (navegação com breadcrumb)
-2. edição de texto colaborativa (Yjs)
-3. colunas/inbox e tarefas
-4. upload com variantes de imagem e busca
-5. export PNG/PDF/Markdown
+2. colunas/inbox e tarefas
+3. upload com variantes de imagem e busca
+4. export PNG/PDF/Markdown
 
 ---
 

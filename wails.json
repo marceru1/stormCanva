@@ -2,15 +2,15 @@
   "$schema": "https://wails.io/schemas/config.v2.json",
   "name": "stormCanva",
   "outputfilename": "stormCanva",
-  "frontend:install": "npm install --no-audit --no-fund",
+  "frontend:install": "npm install --include=dev --no-audit --no-fund",
   "frontend:build": "npm run build",
-  "frontend:dev:watcher": "npm run dev",
+  "frontend:dev:watcher": "npm run dev -w frontend",
   "frontend:dev:serverUrl": "auto",
   "author": {
     "name": "marcelo"
   },
   "info": {
-    "productName": "mesa",
+    "productName": "Storm Canva",
     "comments": "Quadro visual local, offline"
   }
 }
