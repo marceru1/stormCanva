@@ -229,6 +229,15 @@ export function App() {
           <button className="btn ghost" onClick={() => void newBoard()} title="Novo quadro">+ pasta</button>
           <button className="btn ghost" onClick={() => void doImport()} title="Importar quadro (.json)">importar</button>
           <button className="btn ghost" onClick={() => void doExport()} title="Exportar quadro (.json)">exportar</button>
+          <span className="layout-group" title="auto-layout: reposiciona a seleção (ou todos os cartões)">
+            <span className="layout-label">auto-layout</span>
+            <button className="btn ghost small" onClick={() => store.autoLayout('grid')} title="auto-layout: grade">
+              grade
+            </button>
+            <button className="btn ghost small" onClick={() => store.autoLayout('column')} title="auto-layout: coluna">
+              coluna
+            </button>
+          </span>
         </div>
 
         <div className="topbar-right">
