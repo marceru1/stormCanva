@@ -1,5 +1,7 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Canvas } from './Canvas.tsx';
+import { Presenter } from './Presenter.tsx';
+import { presentFrames, type Frame } from './present.ts';
 import * as store from './store.ts';
 import { backend, type BoardMeta } from './platform.ts';
 import {
@@ -19,6 +21,8 @@ export function App() {
   const [error, setError] = useState<string | null>(null);
   const [dataDir, setDataDir] = useState('');
   const [dialog, setDialog] = useState<{ kind: 'link' | 'image'; value: string } | null>(null);
+  // frames ficam congelados ao apresentar: mexer na seleção não muda a sequência
+  const [presenting, setPresenting] = useState<Frame[] | null>(null);
 
   useEffect(() => {
     (async () => {
@@ -177,6 +181,18 @@ export function App() {
 
   const statusLabel = s.status === 'offline' ? 'não salvou' : 'salvo';
 
+  const presentable = useMemo(
+    () => presentFrames(Object.values(s.elements), s.selection),
+    [s.elements, s.selection],
+  );
+  const stopPresenting = useCallback(() => setPresenting(null), []);
+  const startPresenting = () => {
+    if (presentable.length) setPresenting(presentable);
+  };
+  const presentTitle = presentable.length
+    ? `Apresentar ${presentable.length} ${presentable.length === 1 ? 'frame' : 'frames'}`
+    : 'Nada para apresentar: crie um quadro, selecione elementos ou adicione cartões';
+
   if (error) {
     return (
       <div className="fatal">
@@ -190,7 +206,7 @@ export function App() {
   }
 
   return (
-    <div className="app">
+    <div className={presenting ? 'app is-presenting' : 'app'}>
       <header className="topbar">
         <div className="brand">
           <span className="brand-mark">▚</span>
@@ -222,6 +238,14 @@ export function App() {
         />
 
         <div className="topbar-actions">
+          <button
+            className="btn ghost"
+            onClick={startPresenting}
+            disabled={!presentable.length}
+            title={presentTitle}
+          >
+            ▶ apresentar
+          </button>
           <button className="btn ghost" onClick={addCard} title="Novo cartão">+ cartão</button>
           <button className="btn ghost" onClick={addBoard} title="Novo quadro aninhado">+ quadro</button>
           <button className="btn ghost" onClick={addLink} title="Novo link">+ link</button>
@@ -242,7 +266,7 @@ export function App() {
         </div>
       </header>
 
-      {ready ? <Canvas /> : <div className="booting">abrindo o quadro…</div>}
+      {ready ? <Canvas presenting={presenting !== null} /> : <div className="booting">abrindo o quadro…</div>}
 
       {dialog && (
         <div className="dialog-backdrop" onPointerDown={() => setDialog(null)}>
@@ -279,6 +303,8 @@ export function App() {
         <span className="spacer" />
         <span className="datapath">{dataDir}</span>
       </footer>
+
+      {presenting && <Presenter frames={presenting} onClose={stopPresenting} />}
     </div>
   );
 }

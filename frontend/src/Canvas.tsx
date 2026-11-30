@@ -10,12 +10,17 @@ type Interaction =
   | { mode: 'drag'; start: { x: number; y: number }; primaryId: string; origins: Map<string, { x: number; y: number }> }
   | { mode: 'resize'; id: string; originPx: { x: number; y: number } };
 
-export function Canvas() {
+export function Canvas({ presenting = false }: { presenting?: boolean }) {
   const s = store.useStore();
   const hostRef = useRef<HTMLDivElement>(null);
   const interaction = useRef<Interaction | null>(null);
   const dragPosRef = useRef<Record<string, { x: number; y: number }>>({});
   const resizeRef = useRef<{ id: string; w: number; h: number } | null>(null);
+
+  // durante a apresentação o overlay captura os eventos; o ref é o cinto de
+  // segurança para os listeners de window (teclado, colar, roda)
+  const presentingRef = useRef(presenting);
+  presentingRef.current = presenting;
 
   const [dragPos, setDragPos] = useState<Record<string, { x: number; y: number }>>({});
   const [resizeSize, setResizeSize] = useState<{ id: string; w: number; h: number } | null>(null);
@@ -34,6 +39,7 @@ export function Canvas() {
     if (!host) return;
     const onWheel = (e: WheelEvent) => {
       e.preventDefault();
+      if (presentingRef.current) return;
       const v = store.getState().view;
       if (e.ctrlKey || e.metaKey) {
         const rect = host.getBoundingClientRect();
@@ -200,6 +206,7 @@ export function Canvas() {
 
   useEffect(() => {
     const onPaste = (e: ClipboardEvent) => {
+      if (presentingRef.current) return;
       if (!backend) return;
       const files = [...(e.clipboardData?.files ?? [])];
       if (!files.length) return;
@@ -214,6 +221,7 @@ export function Canvas() {
   // ---- teclado ----
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (presentingRef.current) return;
       const state = store.getState();
       const target = e.target as HTMLElement | null;
       const typing =
@@ -250,6 +258,7 @@ export function Canvas() {
   // ---- handlers ----
 
   const onBackgroundDown = (e: React.PointerEvent) => {
+    if (presentingRef.current) return;
     const target = e.target as HTMLElement;
     if (target.closest('.el')) return;
     if (!e.shiftKey) store.setSelection([]);
@@ -263,6 +272,7 @@ export function Canvas() {
   };
 
   const onBackgroundDoubleClick = (e: React.MouseEvent) => {
+    if (presentingRef.current) return;
     const target = e.target as HTMLElement;
     if (target.closest('.el')) return;
     const p = pointOf(e.clientX, e.clientY);
@@ -281,6 +291,7 @@ export function Canvas() {
 
   const onElementDown = (e: React.PointerEvent, id: string) => {
     e.stopPropagation();
+    if (presentingRef.current) return;
     const state = store.getState();
     if (state.editing === id) return;
 
