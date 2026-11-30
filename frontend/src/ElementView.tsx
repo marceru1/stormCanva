@@ -1,5 +1,5 @@
 import { useEffect, useRef, type PointerEvent as ReactPointerEvent } from 'react';
-import type { MnElement } from '../../shared/protocol.ts';
+import type { MnElement } from './protocol.ts';
 import { GU } from './geometry.ts';
 
 type Props = {

@@ -1,8 +1,8 @@
 import { useSyncExternalStore } from 'react';
-import type { Action, MnElement, Peer } from '../../shared/protocol.ts';
+import type { Action, MnElement } from './protocol.ts';
 
 export type View = { x: number; y: number; zoom: number };
-export type Status = 'connecting' | 'online' | 'offline';
+export type Status = 'online' | 'offline';
 
 export type State = {
   boardId: string | null;
@@ -10,8 +10,6 @@ export type State = {
   elements: Record<string, MnElement>;
   seq: number;
   status: Status;
-  peers: Peer[];
-  cursors: Record<string, { name: string; x: number; y: number; at: number }>;
   selection: string[];
   editing: string | null;
   view: View;
@@ -23,9 +21,7 @@ let state: State = {
   title: '',
   elements: {},
   seq: 0,
-  status: 'connecting',
-  peers: [],
-  cursors: {},
+  status: 'online',
   selection: [],
   editing: null,
   view: { x: 0, y: 0, zoom: 1 },
@@ -58,7 +54,6 @@ export const setSender = (fn: (a: Action) => void) => {
   sender = fn;
 };
 export const setStatus = (status: Status) => patch({ status });
-export const setPeers = (peers: Peer[]) => patch({ peers });
 export const setSeq = (seq: number) => {
   if (seq !== state.seq) patch({ seq });
 };
@@ -95,8 +90,6 @@ export const setSelection = (selection: string[]) => patch({ selection });
 export const setEditing = (editing: string | null) => patch({ editing });
 export const setTitle = (title: string) => patch({ title });
 export const setBoard = (boardId: string) => patch({ boardId });
-export const setCursor = (userId: string, name: string, x: number, y: number) =>
-  patch({ cursors: { ...state.cursors, [userId]: { name, x, y, at: Date.now() } } });
 
 export function loadSnapshot({ seq, title, elements }: { seq: number; title: string; elements: MnElement[] }) {
   const map: Record<string, MnElement> = {};
@@ -184,7 +177,7 @@ function inverseDraft(a: Action): Draft | null {
 
 const replay = (d: Draft) => ({ id: crypto.randomUUID(), ...d }) as Action;
 
-/** Aplica local, registra undo e manda para a rede. */
+/** Aplica local, registra undo e agenda o salvamento. */
 export function perform(a: Action) {
   const inv = inverseDraft(a);
   state = { ...state, elements: applyTo(state.elements, a) };
@@ -195,12 +188,6 @@ export function perform(a: Action) {
   }
   notify();
   sender(a);
-}
-
-/** Ação vinda do servidor: aplica sem tocar na pilha de undo. */
-export function applyRemote(a: Action) {
-  state = { ...state, elements: applyTo(state.elements, a) };
-  notify();
 }
 
 export function undo() {
@@ -234,7 +221,6 @@ export function createElement(partial: Partial<MnElement> & { type: MnElement['t
     id: crypto.randomUUID(),
     boardId,
     parentId: null,
-    type: partial.type,
     section: 'canvas',
     x: 0,
     y: 0,
@@ -244,6 +230,8 @@ export function createElement(partial: Partial<MnElement> & { type: MnElement['t
     content: {},
     version: 1,
     ...partial,
+    // explícito DEPOIS do spread para não ser sobrescrito (o spread também traz `type`)
+    type: partial.type,
   };
   perform({ id: crypto.randomUUID(), boardId, type: 'element.create', payload: { element: el } });
   return el.id;

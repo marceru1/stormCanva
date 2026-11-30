@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { GU, clamp, pushOut, screenToWorld, snapToGrid } from './geometry.ts';
 import * as store from './store.ts';
-import { sendCursor } from './transport.ts';
 import { backend } from './platform.ts';
 import { ElementView } from './ElementView.tsx';
 import { Minimap } from './Minimap.tsx';
@@ -58,7 +57,6 @@ export function Canvas() {
       const host = hostRef.current;
       if (!host) return;
       const p = screenToWorld(e.clientX, e.clientY, host.getBoundingClientRect(), store.getState().view);
-      sendCursor(p.x / GU, p.y / GU);
 
       const it = interaction.current;
       if (!it) return;
@@ -231,6 +229,9 @@ export function Canvas() {
       }
 
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') {
+        // editando: deixa o undo/redo nativo do contentEditable acontecer.
+        // Chamar store.undo/redo aqui dessincroniza o DOM do estado.
+        if (typing) return;
         e.preventDefault();
         if (e.shiftKey) store.redo();
         else store.undo();
@@ -283,6 +284,9 @@ export function Canvas() {
     const state = store.getState();
     if (state.editing === id) return;
 
+    // sair da edição de outro cartão comita o texto (o ElementView observa editing)
+    if (state.editing !== null) store.setEditing(null);
+
     const selection = e.shiftKey
       ? state.selection.includes(id)
         ? state.selection
@@ -306,6 +310,8 @@ export function Canvas() {
   const openMenu = (e: React.MouseEvent, id: string) => {
     e.preventDefault();
     e.stopPropagation();
+    // abrir o menu de contexto encerra a edição, comitando o texto pelo ElementView
+    if (store.getState().editing !== null) store.setEditing(null);
     const box = hostRef.current?.getBoundingClientRect();
     if (!box) return;
     store.setSelection([id]);
@@ -357,8 +363,9 @@ export function Canvas() {
   };
 
   const commitText = (id: string, text: string) => {
-    const el = store.getState().elements[id];
-    store.setEditing(null);
+    const state = store.getState();
+    const el = state.elements[id];
+    if (state.editing === id) store.setEditing(null);
     if (el && String(el.content.text ?? '') !== text) store.updateContent(id, { text });
   };
 
@@ -409,7 +416,6 @@ export function Canvas() {
   };
 
   const elements = useMemo(() => Object.values(s.elements), [s.elements]);
-  const now = Date.now();
 
   return (
     <div className="canvas-wrap">
@@ -470,23 +476,6 @@ export function Canvas() {
             onCommitText={(text) => commitText(el.id, text)}
           />
         ))}
-
-        {Object.entries(s.cursors)
-          .filter(([, c]) => now - c.at < 15_000)
-          .map(([id, c]) => (
-            <div
-              key={id}
-              className="remote-cursor"
-              style={{
-                left: c.x * GU,
-                top: c.y * GU,
-                transform: `scale(${1 / s.view.zoom})`,
-                transformOrigin: '0 0',
-              }}
-            >
-              <span className="remote-name">{c.name}</span>
-            </div>
-          ))}
       </div>
 
       {elements.length === 0 && (
