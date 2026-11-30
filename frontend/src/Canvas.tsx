@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { GU, clamp, pushOut, screenToWorld, snapToGrid } from './geometry.ts';
 import * as store from './store.ts';
+import { expandSelection, groupIdOf, isLocked } from './selection.ts';
 import { backend } from './platform.ts';
 import { ElementView } from './ElementView.tsx';
 import { Minimap } from './Minimap.tsx';
@@ -115,8 +116,10 @@ export function Canvas() {
             w: primary?.w ?? 26,
             h: primary?.h ?? 8,
           };
+          // travado não é empurrado: a trava vale também para a colisão
           const others = Object.values(state.elements).filter(
-            (el) => el.section === 'canvas' && el.x != null && el.id !== it.primaryId && !dragged[el.id],
+            (el) =>
+              el.section === 'canvas' && el.x != null && el.id !== it.primaryId && !dragged[el.id] && !isLocked(el),
           );
           const pushes = pushOut(
             rect,
@@ -287,22 +290,30 @@ export function Canvas() {
     // sair da edição de outro cartão comita o texto (o ElementView observa editing)
     if (state.editing !== null) store.setEditing(null);
 
-    const selection = e.shiftKey
+    // clicar (ou shift-clicar) num membro puxa o grupo inteiro
+    const base = e.shiftKey
       ? state.selection.includes(id)
         ? state.selection
         : [...state.selection, id]
       : state.selection.includes(id)
         ? state.selection
         : [id];
+    const selection = expandSelection(state.elements, base);
     store.setSelection(selection);
 
     const p = pointOf(e.clientX, e.clientY);
+    // travado fica de fora do arrasto; a seleção mista move só o que está solto
     const origins = new Map<string, { x: number; y: number }>();
     for (const sid of selection) {
       const el = state.elements[sid];
-      if (el && el.x != null && el.y != null) origins.set(sid, { x: el.x, y: el.y });
+      if (el && !isLocked(el) && el.x != null && el.y != null) origins.set(sid, { x: el.x, y: el.y });
     }
-    interaction.current = { mode: 'drag', start: p, primaryId: id, origins };
+    // tudo travado: o drag nem começa
+    if (!origins.size) return;
+
+    // se o ponteiro caiu num travado, ancora o arrasto no primeiro solto
+    const primaryId = origins.has(id) ? id : [...origins.keys()][0];
+    interaction.current = { mode: 'drag', start: p, primaryId, origins };
     dragPosRef.current = {};
     setDragPos({});
   };
@@ -314,11 +325,12 @@ export function Canvas() {
     if (store.getState().editing !== null) store.setEditing(null);
     const box = hostRef.current?.getBoundingClientRect();
     if (!box) return;
-    store.setSelection([id]);
+    // abrir o menu num membro também seleciona o grupo inteiro
+    store.setSelection(expandSelection(store.getState().elements, [id]));
     setMenu({
       id,
-      x: Math.min(e.clientX - box.left, Math.max(0, box.width - 200)),
-      y: Math.min(e.clientY - box.top, Math.max(0, box.height - 190)),
+      x: Math.min(e.clientX - box.left, Math.max(0, box.width - 220)),
+      y: Math.min(e.clientY - box.top, Math.max(0, box.height - 280)),
     });
   };
 
@@ -340,20 +352,23 @@ export function Canvas() {
   };
 
   const duplicate = (el: (typeof s.elements)[string]) => {
+    // a cópia nasce solta: herdar o groupId a colocaria no grupo sem querer
+    const content = { ...el.content };
+    delete content.groupId;
     store.createElement({
       type: el.type,
       x: (el.x ?? 0) + 2,
       y: (el.y ?? 0) + 2,
       w: el.w ?? 26,
       h: el.h ?? null,
-      content: { ...el.content },
+      content,
     });
   };
 
   const onResizeStart = (e: React.PointerEvent, id: string) => {
     e.stopPropagation();
     const el = store.getState().elements[id];
-    if (!el || el.x == null || el.y == null) return;
+    if (!el || isLocked(el) || el.x == null || el.y == null) return;
     interaction.current = {
       mode: 'resize',
       id,
@@ -417,6 +432,17 @@ export function Canvas() {
 
   const elements = useMemo(() => Object.values(s.elements), [s.elements]);
 
+  // grupos com pelo menos um membro selecionado: todos os membros ganham o contorno
+  const activeGroups = useMemo(() => {
+    const groups = new Set<string>();
+    for (const id of s.selection) {
+      const el = s.elements[id];
+      const g = el ? groupIdOf(el) : null;
+      if (g) groups.add(g);
+    }
+    return groups;
+  }, [s.selection, s.elements]);
+
   return (
     <div className="canvas-wrap">
       <div
@@ -456,12 +482,18 @@ export function Canvas() {
             size={resizeSize?.id === el.id ? { w: resizeSize.w, h: resizeSize.h } : undefined}
             selected={s.selection.includes(el.id)}
             editing={s.editing === el.id}
+            inGroup={activeGroups.has(groupIdOf(el) ?? '')}
             onPointerDown={(e) => onElementDown(e, el.id)}
             onContextMenu={(e) => openMenu(e, el.id)}
             mediaBase={s.mediaBase}
             onDoubleClick={() => {
               if (el.type === 'link' && backend && el.content.url) {
                 void backend.openExternal(String(el.content.url));
+                return;
+              }
+              // trava bloqueia edição de texto/legenda (o link acima ainda abre)
+              if (isLocked(el)) {
+                store.setSelection(expandSelection(store.getState().elements, [el.id]));
                 return;
               }
               if (el.type === 'image') {
@@ -500,6 +532,15 @@ export function Canvas() {
         (() => {
           const el = s.elements[menu.id];
           if (!el) return null;
+          const selection = s.selection.length ? s.selection : [el.id];
+          const selected = selection
+            .map((sid) => s.elements[sid])
+            .filter((x): x is (typeof s.elements)[string] => Boolean(x));
+          const elLocked = isLocked(el);
+          const allLocked = selected.length > 0 && selected.every(isLocked);
+          const groupIds = new Set(selected.map(groupIdOf).filter((g): g is string => Boolean(g)));
+          const allSameGroup =
+            groupIds.size === 1 && selected.every((x) => groupIdOf(x) === [...groupIds][0]);
           const hasTitle = Boolean(el.content.title);
           return (
             <div
@@ -507,7 +548,7 @@ export function Canvas() {
               style={{ left: menu.x, top: menu.y }}
               onPointerDown={(e) => e.stopPropagation()}
             >
-              {el.type === 'image' && (
+              {el.type === 'image' && !elLocked && (
                 <button
                   onClick={() => {
                     setTitleEdit({ id: el.id, value: String(el.content.title ?? '') });
@@ -517,7 +558,7 @@ export function Canvas() {
                   {hasTitle ? 'Editar título…' : 'Adicionar título…'}
                 </button>
               )}
-              {el.type === 'image' && hasTitle && (
+              {el.type === 'image' && hasTitle && !elLocked && (
                 <button
                   onClick={() => {
                     store.updateContent(el.id, { title: '' });
@@ -535,14 +576,44 @@ export function Canvas() {
               >
                 Duplicar
               </button>
+              {selection.length >= 2 && !allSameGroup && (
+                <button
+                  onClick={() => {
+                    store.groupSelection(selection);
+                    setMenu(null);
+                  }}
+                >
+                  Agrupar
+                </button>
+              )}
+              {groupIds.size > 0 && (
+                <button
+                  onClick={() => {
+                    store.ungroupSelection(selection);
+                    setMenu(null);
+                  }}
+                >
+                  Desagrupar
+                </button>
+              )}
               <button
-                className="danger"
                 onClick={() => {
-                  store.deleteElements([el.id]);
+                  store.toggleLock(selection);
                   setMenu(null);
                 }}
               >
-                Remover
+                {allLocked ? 'Destravar' : 'Travar'}
+              </button>
+              <button
+                className="danger"
+                disabled={allLocked}
+                title={allLocked ? 'Elementos travados não podem ser removidos' : undefined}
+                onClick={() => {
+                  store.deleteElements(selection);
+                  setMenu(null);
+                }}
+              >
+                {selection.length > 1 ? `Remover ${selection.length}` : 'Remover'}
               </button>
             </div>
           );
