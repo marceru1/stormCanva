@@ -12,6 +12,7 @@ const FILL: Record<string, string> = {
   board: '#fdece4',
   image: '#1f2430',
   link: '#f4511c',
+  draw: '#1f2430',
 };
 
 type Props = {

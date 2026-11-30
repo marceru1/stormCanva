@@ -393,3 +393,81 @@ body {
 .ctx-menu button:hover { background: var(--brand-soft); color: var(--brand); }
 .ctx-menu button.danger { color: #b33a3a; }
 .ctx-menu button.danger:hover { background: #fdeaea; color: #b33a3a; }
+
+/* ---------- desenho livre e formas ---------- */
+
+.btn.ghost.active { background: var(--brand-soft); color: var(--brand); }
+
+.canvas.is-drawing { cursor: crosshair; }
+.canvas.is-drawing:active { cursor: crosshair; }
+
+/* o desenho não tem fundo nem borda: só o traço existe */
+.el-draw {
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  overflow: visible;
+  contain: none;
+  pointer-events: none;
+}
+.el-draw.is-selected {
+  border: 0;
+  box-shadow: none;
+  outline: 1.5px dashed var(--brand);
+  outline-offset: 2px;
+}
+.el-draw .resize-handle { pointer-events: auto; }
+
+.draw-draft {
+  position: absolute;
+  pointer-events: none;
+}
+.draw-draft svg { display: block; overflow: visible; pointer-events: none; }
+
+.draw-bar {
+  position: absolute;
+  left: 16px;
+  bottom: 16px;
+  z-index: 6;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 6px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  box-shadow: var(--shadow);
+}
+.draw-group { display: flex; align-items: center; gap: 2px; }
+.draw-divider { width: 1px; height: 22px; background: var(--line); margin: 0 3px; }
+
+.draw-bar button {
+  width: 30px;
+  height: 30px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+.draw-bar button:hover { background: var(--brand-soft); color: var(--brand); }
+.draw-bar button.active { background: var(--ink); color: #fff; }
+
+.draw-bar .swatch {
+  width: 18px;
+  height: 18px;
+  margin: 0 2px;
+  border-radius: 50%;
+  border: 1px solid rgba(31, 36, 48, 0.16);
+}
+.draw-bar .swatch.active { box-shadow: 0 0 0 2px #fff, 0 0 0 4px var(--brand); }
+
+.draw-bar .width-btn span {
+  display: block;
+  width: 18px;
+  border-radius: 3px;
+  background: currentColor;
+}
