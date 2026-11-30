@@ -2,7 +2,7 @@
 //   node --test frontend/src/present.test.ts
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { bboxOf, fitView, presentFrames } from './present.ts';
+import { ZOOM_LIMIT, bboxOf, fitView, presentFrames } from './present.ts';
 import { GU } from './geometry.ts';
 import type { MnElement } from './protocol.ts';
 
@@ -64,9 +64,9 @@ test('bbox: w/h ausentes contam como zero', () => {
 
 // ---------------------------------------------------------------- fitView
 
-test('fitView: frame minúsculo não amplia além de 1', () => {
+test('fitView: frame minúsculo amplia até o teto de 3', () => {
   const v = fitView(rect(0, 0, 10, 10), { w: 1000, h: 800 });
-  assert.equal(v.zoom, 1);
+  assert.equal(v.zoom, ZOOM_LIMIT.max);
   // centro do frame (5,5) cai no centro da viewport
   close(5 * v.zoom - v.x, 500);
   close(5 * v.zoom - v.y, 400);
@@ -103,7 +103,7 @@ test('fitView: aspect ratio alto é limitado pela altura e respeita 12%', () => 
 test('fitView: bbox degenerada (w/h 0) não gera Infinity', () => {
   const v = fitView(rect(40, 40, 0, 0), { w: 800, h: 600 });
   assert.ok(Number.isFinite(v.x) && Number.isFinite(v.y) && Number.isFinite(v.zoom));
-  assert.equal(v.zoom, 1);
+  assert.equal(v.zoom, ZOOM_LIMIT.max);
 });
 
 // ---------------------------------------------------------------- presentFrames

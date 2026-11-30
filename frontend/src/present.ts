@@ -11,8 +11,12 @@ export type Viewport = { w: number; h: number };
 export type ZoomLimit = { min: number; max: number };
 export type FitView = { x: number; y: number; zoom: number };
 
-/** Zoom da apresentação: nunca amplia além do tamanho natural (1). */
-export const ZOOM_LIMIT: ZoomLimit = { min: 0.15, max: 1 };
+/**
+ * Zoom da apresentação. O teto é o mesmo do canvas (3): um frame padrão de
+ * 34×20 unidades de grade tem 340×200 px e, com zoom 1, ocuparia só 18% da
+ * largura de uma tela 1920 — apresentação é para encher a tela.
+ */
+export const ZOOM_LIMIT: ZoomLimit = { min: 0.15, max: 3 };
 
 /** Folga em volta do frame, como fração de cada lado da viewport. */
 export const PRESENT_PADDING = 0.12;
