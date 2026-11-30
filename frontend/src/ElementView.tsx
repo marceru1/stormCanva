@@ -32,6 +32,16 @@ export function ElementView({
   onCommitText,
 }: Props) {
   const editableRef = useRef<HTMLDivElement>(null);
+  // texto corrente do contentEditable, alimentado por onInput: é a fonte da verdade
+  // para comitar mesmo quando o blur do browser nunca dispara.
+  const draftRef = useRef('');
+  const editingRef = useRef(false);
+
+  const readText = () => {
+    const node = editableRef.current;
+    if (node) return node.textContent ?? '';
+    return draftRef.current;
+  };
 
   // mantém o DOM do texto em sincronia, sem quebrar o cursor de quem está editando
   useEffect(() => {
@@ -41,6 +51,35 @@ export function ElementView({
     const next = textOf(el);
     if (node.textContent !== next) node.textContent = next;
   }, [el.content.text]);
+
+  // Commit central: ao sair do modo edição (por qualquer caminho — clique no fundo,
+  // clique em outro elemento/botão, menu de contexto, troca de quadro) comita aqui.
+  // Não depender do blur do browser: o setEditing(null) re-renderiza com
+  // contentEditable={false} antes de o blur disparar, e ele nunca chega.
+  useEffect(() => {
+    if (editing) {
+      editingRef.current = true;
+      draftRef.current = editableRef.current?.textContent ?? textOf(el);
+      return;
+    }
+    if (!editingRef.current) return;
+    editingRef.current = false;
+    onCommitText(readText());
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [editing]);
+
+  // Desmonte enquanto edita (troca de quadro, remoção): comita o rascunho.
+  const commitRef = useRef(onCommitText);
+  commitRef.current = onCommitText;
+  useEffect(
+    () => () => {
+      if (!editingRef.current) return;
+      editingRef.current = false;
+      commitRef.current(readText());
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [],
+  );
 
   useEffect(() => {
     if (!editing) return;
@@ -82,7 +121,16 @@ export function ElementView({
           contentEditable={editing}
           suppressContentEditableWarning
           spellCheck={false}
-          onBlur={(e) => onCommitText(e.currentTarget.textContent ?? '')}
+          onInput={(e) => {
+            draftRef.current = e.currentTarget.textContent ?? '';
+          }}
+          onBlur={(e) => {
+            // caminho complementar (ex.: clique fora do canvas); evita comitar 2x
+            draftRef.current = e.currentTarget.textContent ?? '';
+            if (!editingRef.current) return;
+            editingRef.current = false;
+            onCommitText(draftRef.current);
+          }}
           onKeyDown={(e) => {
             if (e.key === 'Escape') (e.target as HTMLElement).blur();
           }}
