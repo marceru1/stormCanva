@@ -143,6 +143,19 @@ export function App() {
   };
 
   const addLink = () => setDialog({ kind: 'link', value: '' });
+  const addCode = () => {
+    const id = store.createElement({
+      type: 'code',
+      ...center(),
+      w: 34,
+      h: 24,
+      content: { code: '', language: 'typescript' },
+    });
+    if (id) {
+      store.setSelection([id]);
+      store.setEditing(id);
+    }
+  };
   const addImage = async () => {
     if (backend?.pickImage) {
       const url = await backend.pickImage();
@@ -226,6 +239,7 @@ export function App() {
           <button className="btn ghost" onClick={addBoard} title="Novo quadro aninhado">+ quadro</button>
           <button className="btn ghost" onClick={addLink} title="Novo link">+ link</button>
           <button className="btn ghost" onClick={() => void addImage()} title="Nova imagem">+ imagem</button>
+          <button className="btn ghost" onClick={addCode} title="Novo cartão de código">+ código</button>
           <button className="btn ghost" onClick={() => void newBoard()} title="Novo quadro">+ pasta</button>
           <button className="btn ghost" onClick={() => void doImport()} title="Importar quadro (.json)">importar</button>
           <button className="btn ghost" onClick={() => void doExport()} title="Exportar quadro (.json)">exportar</button>

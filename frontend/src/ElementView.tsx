@@ -1,6 +1,7 @@
 import { useEffect, useRef, type PointerEvent as ReactPointerEvent } from 'react';
 import type { MnElement } from './protocol.ts';
 import { GU } from './geometry.ts';
+import { CodeView } from './CodeView.tsx';
 
 type Props = {
   el: MnElement;
@@ -14,6 +15,9 @@ type Props = {
   onDoubleClick: () => void;
   onResizeStart: (e: ReactPointerEvent) => void;
   onCommitText: (text: string) => void;
+  onCommitCode: (code: string) => void;
+  onCommitLanguage: (language: string) => void;
+  onExitEditing: () => void;
 };
 
 const textOf = (el: MnElement) => String(el.content.text ?? '');
@@ -30,6 +34,9 @@ export function ElementView({
   onDoubleClick,
   onResizeStart,
   onCommitText,
+  onCommitCode,
+  onCommitLanguage,
+  onExitEditing,
 }: Props) {
   const editableRef = useRef<HTMLDivElement>(null);
   // texto corrente do contentEditable, alimentado por onInput: é a fonte da verdade
@@ -168,6 +175,18 @@ export function ElementView({
           <span className="link-site">{safeHost(String(el.content.url ?? ''))}</span>
           <span className="link-title">{String(el.content.title ?? el.content.url ?? 'link')}</span>
         </div>
+      )}
+
+      {el.type === 'code' && (
+        <CodeView
+          code={String(el.content.code ?? '')}
+          language={String(el.content.language ?? '')}
+          title={el.content.title ? String(el.content.title) : undefined}
+          editing={editing}
+          onCommitCode={onCommitCode}
+          onLanguageChange={onCommitLanguage}
+          onExitEditing={onExitEditing}
+        />
       )}
 
       {selected && <div className="resize-handle" onPointerDown={onResizeStart} />}
