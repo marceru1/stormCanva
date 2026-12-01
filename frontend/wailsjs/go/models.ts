@@ -1,4 +1,21 @@
 export namespace main {
+	export class CaptureResult {
+	    boardId: string;
+	    kind: string;
+	    message: string;
+
+	    static createFrom(source: any = {}) {
+	        return new CaptureResult(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.boardId = source["boardId"];
+	        this.kind = source["kind"];
+	        this.message = source["message"];
+	    }
+	}
+
 
 	export class LinkPreview {
 	    url: string;

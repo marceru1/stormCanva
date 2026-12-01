@@ -38,7 +38,13 @@ export type DesktopBackend = {
   onExport?: (cb: () => void) => () => void;
   /** captura global: o Inbox pode ter sido criado/alterado por fora da UI */
   onInboxCapture?: (cb: () => void) => () => void;
+  /** captura rápida: abre o modal já com o clipboard (atalho global) */
+  onCaptureOpen?: (cb: (text: string) => void) => () => void;
+  /** grava o que foi colado no modal dentro do quadro Inbox */
+  captureSubmit?: (text: string) => Promise<CaptureResult>;
 };
+
+export type CaptureResult = { boardId: string; kind: string; message: string };
 
 type WailsApp = Record<string, (...args: any[]) => Promise<any>>;
 
@@ -83,6 +89,11 @@ export const backend: DesktopBackend | undefined = wailsApp
       onInboxCapture: wailsRuntime?.EventsOn
         ? (cb) => wailsRuntime.EventsOn!('inbox:captured', cb)
         : undefined,
+      onCaptureOpen: wailsRuntime?.EventsOn
+        ? (cb: (text: string) => void) =>
+            wailsRuntime.EventsOn!('capture:open', (text: unknown) => cb(String(text ?? '')))
+        : undefined,
+      captureSubmit: (text) => wailsApp.CaptureSubmit(text),
     }
   : undefined;
 

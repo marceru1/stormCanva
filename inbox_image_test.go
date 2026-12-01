@@ -102,16 +102,13 @@ func TestDownloadImageRecusaEsquemaEstranho(t *testing.T) {
 }
 
 func TestToastMessage(t *testing.T) {
-	if got := toastMessage("texto", true); got != "Inbox: print + texto salvos" {
-		t.Errorf("texto+print: %q", got)
+	if got := toastMessage("texto"); got != "Inbox: texto salvo" {
+		t.Errorf("texto: %q", got)
 	}
-	if got := toastMessage("imagem", false); got != "Inbox: imagem salvo" {
+	if got := toastMessage("imagem"); got != "Inbox: imagem salvo" {
 		t.Errorf("imagem: %q", got)
 	}
-	if got := toastMessage("", true); got != "Inbox: print salvo" {
-		t.Errorf("só print: %q", got)
-	}
-	if got := toastMessage("", false); got != "Inbox: nada salvo" {
-		t.Errorf("nada: %q", got)
+	if got := toastMessage(""); got != "Inbox: nada salvo" {
+		t.Errorf("vazio: %q", got)
 	}
 }

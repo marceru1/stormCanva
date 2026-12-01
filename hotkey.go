@@ -52,11 +52,7 @@ func (m *hotkeyManager) run(a *App) {
 		select {
 		case <-hk.Keydown():
 			// captura fora do laço para não segurar a fila do atalho
-			go func() {
-				if err := a.captureToInbox(); err != nil {
-					logStart("captura para o Inbox falhou: %v", err)
-				}
-			}()
+			go a.openCaptureWindow()
 		case <-m.stop:
 			if err := hk.Unregister(); err != nil {
 				logStart("atalho global: falha ao desregistrar: %v", err)

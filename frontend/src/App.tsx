@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Canvas, type NewKind } from './Canvas.tsx';
 import { Presenter } from './Presenter.tsx';
+import { CaptureModal } from './CaptureModal.tsx';
 import { ExportMenu } from './ExportMenu.tsx';
 import { presentFrames, type Frame } from './present.ts';
 import * as store from './store.ts';
@@ -31,6 +32,9 @@ export function App() {
   const [dialog, setDialog] = useState<{ kind: 'link' | 'image'; value: string } | null>(null);
   // confirmação do "limpar quadro" (exclui tudo de uma vez, com undo)
   const [confirmClear, setConfirmClear] = useState(false);
+  // modal da captura rápida (atalho global abre; o botão da topbar também)
+  const [capture, setCapture] = useState<{ text: string } | null>(null);
+  const [captureMsg, setCaptureMsg] = useState('');
   // ferramenta de desenho vive aqui para a topbar e a barra flutuante compartilharem
   const [tool, setTool] = useState<Tool>('select');
   // frames ficam congelados ao apresentar: mexer na seleção não muda a sequência
@@ -126,6 +130,31 @@ export function App() {
     return () => off?.();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // atalho global: o Go traz a janela para frente e manda o clipboard pronto
+  useEffect(() => {
+    const off = backend?.onCaptureOpen?.((text) => setCapture({ text }));
+    return () => off?.();
+  }, []);
+
+  // aviso do Inbox some sozinho
+  useEffect(() => {
+    if (!captureMsg) return;
+    const id = window.setTimeout(() => setCaptureMsg(''), 4000);
+    return () => window.clearTimeout(id);
+  }, [captureMsg]);
+
+  const submitCapture = async (text: string) => {
+    if (!backend?.captureSubmit) return;
+    // comita o que está em edição antes de o Go escrever no mesmo quadro
+    await flushNow();
+    const res = await backend.captureSubmit(text);
+    setCapture(null);
+    setCaptureMsg(res.message);
+    await refreshBoards();
+    // se o Inbox é o quadro aberto, recarrega para o novo elemento aparecer
+    if (res.boardId === store.getState().boardId) await openBoard(res.boardId);
+  };
 
   const switchBoard = async (id: string) => {
     if (id === s.boardId) return;
@@ -349,6 +378,13 @@ export function App() {
           <button className="btn ghost" onClick={() => void newBoard()} title="Novo quadro (outro quadro do app)">
             novo quadro
           </button>
+          <button
+            className="btn ghost"
+            onClick={() => setCapture({ text: '' })}
+            title="Captura rápida para o Inbox (atalho: Ctrl+Alt+C em qualquer lugar)"
+          >
+            capturar
+          </button>
           <button className="btn ghost" onClick={() => void doImport()} title="Importar quadro (.json)">importar</button>
           <ExportMenu />
           <button
@@ -447,6 +483,12 @@ export function App() {
           </div>
         </div>
       )}
+
+      {capture && (
+        <CaptureModal initial={capture.text} onSubmit={submitCapture} onCancel={() => setCapture(null)} />
+      )}
+
+      {captureMsg && <div className="toast">{captureMsg}</div>}
 
       <footer className="statusbar">
         <span>seq {s.seq}</span>

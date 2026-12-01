@@ -1,29 +1,23 @@
-// Captura rápida para o quadro "Inbox": texto do clipboard + print da tela.
-// É o que o atalho global chama (ver hotkey.go).
+// Captura rápida para o quadro "Inbox": a pessoa cola um texto/link/imagem
+// num modal (atalho global abre o modal — ver hotkey.go). Nada é lido da tela.
 package main
 
 import (
-	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"image"
-	"image/png"
 	"math"
 	"net/url"
 	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
-	"unsafe"
 
 	"git.sr.ht/~jackmordaunt/go-toast/v2"
-	"github.com/kbinani/screenshot"
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 	"golang.design/x/clipboard"
-	"golang.org/x/sys/windows"
 
 	"stormcanva/internal/store"
 )
@@ -207,53 +201,56 @@ func jsonInt(v any) (int, bool) {
 	return 0, false
 }
 
-// captureToInbox é o que o atalho global chama: pega o texto do clipboard e um
-// print da tela e empilha os dois no fim do quadro "Inbox".
+// openCaptureWindow é o que o atalho global chama: traz a janela para frente e
+// pede ao frontend para abrir o modal de captura, já com o clipboard preenchido.
+// Nada é capturado da tela — o conteúdo é o que a pessoa colar.
+func (a *App) openCaptureWindow() {
+	if a.ctx == nil {
+		return
+	}
+	runtime.WindowShow(a.ctx)
+	runtime.WindowUnminimise(a.ctx)
+	runtime.EventsEmit(a.ctx, "capture:open", readClipboardText())
+}
+
+// CaptureResult é o que o modal recebe de volta: qual quadro recebeu e o que era.
+type CaptureResult struct {
+	BoardID string `json:"boardId"`
+	Kind    string `json:"kind"` // card | link | image
+	Message string `json:"message"`
+}
+
+// CaptureSubmit recebe o texto colado no modal, decide o que é e empilha no fim
+// do quadro "Inbox": URL de imagem vira imagem, outra URL vira link, o resto
+// vira cartão de texto.
 //
-// Concorrência: a UI grava o quadro aberto pelo mesmo store. Se o Inbox for o
-// quadro aberto, a captura é ignorada (o frontend tem a cópia em memória e a
-// gravaria por cima da nossa); é a opção (a) combinada, sem corrida silenciosa.
-// boardMu serializa a recarga e a gravação do Inbox com LoadBoard, então nunca
-// lemos um arquivo pela metade nem gravamos enquanto a UI o está abrindo.
-func (a *App) captureToInbox() error {
+// Concorrência: a UI grava o quadro aberto pelo mesmo store. Aqui sempre lemos
+// do disco antes de escrever; se o Inbox estiver aberto na tela, o frontend
+// recarrega o quadro depois de receber o resultado (App.tsx).
+func (a *App) CaptureSubmit(text string) (CaptureResult, error) {
 	a.captureMu.Lock()
 	defer a.captureMu.Unlock()
 
 	if a.board == nil {
-		return errors.New("armazenamento indisponível")
+		return CaptureResult{}, errors.New("armazenamento indisponível")
 	}
 
-	// As partes lentas (clipboard, print, PNG em disco) ficam fora de boardMu
-	// para não travar a troca de quadro da UI.
-	text := readClipboardText()
 	kind, content := clipboardElement(text)
+	imgW, imgH := 0, 0
 
 	// URL de imagem: em vez de um cartão de link, baixa e põe a imagem no quadro.
-	imgW, imgH := 0, 0
 	if kind == "link" {
 		if raw, ext, w, h, err := downloadImage(text); err == nil {
 			if rel, saveErr := a.saveMedia("captura"+ext, raw); saveErr == nil {
 				imgW, imgH = imageBoxFor(w, h, inboxImageMaxW, inboxImageMaxH)
-				kind = "image"
-				content = map[string]any{"url": rel, "name": "captura" + ext}
-				text = ""
+				kind, content = "image", map[string]any{"url": rel, "name": "captura" + ext}
 			} else {
 				logStart("captura: falha ao salvar imagem: %v", saveErr)
 			}
-		} else {
-			logStart("captura: link não virou imagem: %v", err)
 		}
 	}
-
-	var shot *screenShot
-	if s, err := a.captureScreen(); err != nil {
-		logStart("captura: print ignorado: %v", err)
-	} else {
-		shot = s
-	}
-
-	if kind == "" && shot == nil {
-		return errors.New("nada para capturar: clipboard vazio e print indisponível")
+	if kind == "" {
+		return CaptureResult{}, errors.New("cole um texto ou um link")
 	}
 
 	a.boardMu.Lock()
@@ -261,14 +258,7 @@ func (a *App) captureToInbox() error {
 
 	doc, err := a.loadOrCreateInbox()
 	if err != nil {
-		return err
-	}
-	if a.openBoardID == doc.ID {
-		// Gravar com o Inbox aberto na tela brigaria com o estado da UI (que
-		// regrava o quadro inteiro). Em vez de sumir em silêncio, avisa.
-		logStart("captura ignorada: o Inbox está aberto na janela")
-		notifyCapture("Inbox está aberto — capture com outro quadro na frente")
-		return nil
+		return CaptureResult{}, err
 	}
 
 	existing := make([]Rect, 0, len(doc.Elements))
@@ -279,46 +269,36 @@ func (a *App) captureToInbox() error {
 	}
 	x, y := inboxPosition(existing)
 
-	savedText := kind != ""
-	if shot != nil {
-		el := newInboxElement(doc.ID, "image", shot.content, x, y, shot.w, shot.h)
-		doc.Elements = append(doc.Elements, el)
-		y += shot.h + inboxGap
+	w, h := cardWidth, cardHeight(text)
+	switch kind {
+	case "link":
+		h = linkHeight
+	case "image":
+		w, h = imgW, imgH
 	}
-	if savedText {
-		h := cardHeight(text)
-		w := cardWidth
-		switch kind {
-		case "link":
-			h = linkHeight
-		case "image":
-			w, h = imgW, imgH
-		}
-		doc.Elements = append(doc.Elements, newInboxElement(doc.ID, kind, content, x, y, w, h))
-	}
+	doc.Elements = append(doc.Elements, newInboxElement(doc.ID, kind, content, x, y, w, h))
 
 	// seq é o contador de alterações do quadro, igual ao que o frontend mantém.
 	doc.Seq++
 	if _, err := a.board.Save(doc); err != nil {
-		return err
+		return CaptureResult{}, err
 	}
 
+	label := "texto"
+	switch kind {
+	case "image":
+		label = "imagem"
+	case "link":
+		label = "link"
+	}
+	msg := toastMessage(label)
 	if a.ctx != nil {
 		runtime.EventsEmit(a.ctx, "inbox:captured", doc.ID)
 	}
-	label := ""
-	if savedText {
-		label = "texto"
-		if kind == "image" {
-			label = "imagem"
-		}
-	}
-	notifyCapture(toastMessage(label, shot != nil))
-	return nil
+	notifyCapture(msg)
+	return CaptureResult{BoardID: doc.ID, Kind: kind, Message: msg}, nil
 }
 
-// loadOrCreateInbox relê o Inbox do disco na hora — nunca usa cache: a UI pode
-// ter gravado o arquivo desde a última captura.
 func (a *App) loadOrCreateInbox() (store.BoardDoc, error) {
 	metas, err := a.board.List()
 	if err != nil {
@@ -338,17 +318,11 @@ func (a *App) loadOrCreateInbox() (store.BoardDoc, error) {
 	return a.board.Create(inboxTitle)
 }
 
-func toastMessage(label string, print bool) string {
-	switch {
-	case label != "" && print:
-		return "Inbox: print + " + label + " salvos"
-	case print:
-		return "Inbox: print salvo"
-	case label != "":
-		return "Inbox: " + label + " salvo"
-	default:
+func toastMessage(label string) string {
+	if label == "" {
 		return "Inbox: nada salvo"
 	}
+	return "Inbox: " + label + " salvo"
 }
 
 // notifyCapture mostra o aviso nativo. Falhar aqui nunca derruba a captura.
@@ -359,8 +333,8 @@ func notifyCapture(body string) {
 	}
 }
 
-// readClipboardText devolve vazio quando não há texto — clipboard vazio é o
-// caso normal de "só o print", não um erro.
+// readClipboardText devolve vazio quando não há texto; serve para pré-preencher
+// o modal de captura, não é erro.
 func readClipboardText() string {
 	if err := clipboard.Init(); err != nil {
 		logStart("captura: clipboard indisponível: %v", err)
@@ -376,64 +350,4 @@ func readClipboardText() string {
 		return ""
 	}
 	return string(raw)
-}
-
-// screenShot é o print já no disco, no tamanho em unidades de grade.
-type screenShot struct {
-	content map[string]any
-	w, h    int
-}
-
-func (a *App) captureScreen() (*screenShot, error) {
-	img, err := screenshot.CaptureDisplay(captureDisplayIndex())
-	if err != nil {
-		return nil, err
-	}
-	var buf bytes.Buffer
-	if err := png.Encode(&buf, img); err != nil {
-		return nil, err
-	}
-	// mesma gravação de mídia do resto do app: nome aleatório + "media/<arquivo>"
-	url, err := a.saveMedia("print.png", buf.Bytes())
-	if err != nil {
-		return nil, err
-	}
-	b := img.Bounds()
-	w, h := gridBox(b.Dx(), b.Dy())
-	return &screenShot{
-		content: map[string]any{
-			"url":  url,
-			"name": "print " + time.Now().Format("2006-01-02 15:04"),
-		},
-		w: w,
-		h: h,
-	}, nil
-}
-
-// gridBox converte o print em unidades de grade no tamanho natural (1 unidade =
-// 10 px), com o mínimo que o cartão de imagem aceita.
-func gridBox(pxW, pxH int) (w, h int) {
-	w = max(6, (pxW+5)/10)
-	h = max(4, (pxH+5)/10)
-	return w, h
-}
-
-var procGetCursorPos = windows.NewLazySystemDLL("user32.dll").NewProc("GetCursorPos")
-
-type winPoint struct{ X, Y int32 }
-
-// captureDisplayIndex devolve o monitor onde está o cursor; sem cursor (ou se
-// ele não cai em nenhum monitor conhecido), o primário (índice 0).
-func captureDisplayIndex() int {
-	var p winPoint
-	if r, _, _ := procGetCursorPos.Call(uintptr(unsafe.Pointer(&p))); r == 0 {
-		return 0
-	}
-	at := image.Pt(int(p.X), int(p.Y))
-	for i, n := 0, screenshot.NumActiveDisplays(); i < n; i++ {
-		if at.In(screenshot.GetDisplayBounds(i)) {
-			return i
-		}
-	}
-	return 0
 }

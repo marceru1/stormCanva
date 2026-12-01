@@ -6,6 +6,10 @@ export function AddMedia(arg1, arg2) {
   return window['go']['main']['App']['AddMedia'](arg1, arg2);
 }
 
+export function CaptureSubmit(arg1) {
+  return window['go']['main']['App']['CaptureSubmit'](arg1);
+}
+
 export function CreateBoard(arg1) {
   return window['go']['main']['App']['CreateBoard'](arg1);
 }
