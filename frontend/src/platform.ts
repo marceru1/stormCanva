@@ -40,8 +40,8 @@ export type DesktopBackend = {
   onInboxCapture?: (cb: () => void) => () => void;
   /** captura rápida: abre o modal já com o clipboard (atalho global) */
   onCaptureOpen?: (cb: (text: string) => void) => () => void;
-  /** grava o que foi colado no modal dentro do quadro Inbox */
-  captureSubmit?: (text: string) => Promise<CaptureResult>;
+  /** grava o que foi colado no modal no quadro escolhido ('' = Inbox) */
+  captureSubmit?: (text: string, boardId: string) => Promise<CaptureResult>;
 };
 
 export type CaptureResult = { boardId: string; kind: string; message: string };
@@ -93,7 +93,7 @@ export const backend: DesktopBackend | undefined = wailsApp
         ? (cb: (text: string) => void) =>
             wailsRuntime.EventsOn!('capture:open', (text: unknown) => cb(String(text ?? '')))
         : undefined,
-      captureSubmit: (text) => wailsApp.CaptureSubmit(text),
+      captureSubmit: (text: string, boardId: string) => wailsApp.CaptureSubmit(text, boardId),
     }
   : undefined;
 

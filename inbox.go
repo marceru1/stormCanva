@@ -227,7 +227,7 @@ type CaptureResult struct {
 // Concorrência: a UI grava o quadro aberto pelo mesmo store. Aqui sempre lemos
 // do disco antes de escrever; se o Inbox estiver aberto na tela, o frontend
 // recarrega o quadro depois de receber o resultado (App.tsx).
-func (a *App) CaptureSubmit(text string) (CaptureResult, error) {
+func (a *App) CaptureSubmit(text string, targetBoard string) (CaptureResult, error) {
 	a.captureMu.Lock()
 	defer a.captureMu.Unlock()
 
@@ -256,7 +256,7 @@ func (a *App) CaptureSubmit(text string) (CaptureResult, error) {
 	a.boardMu.Lock()
 	defer a.boardMu.Unlock()
 
-	doc, err := a.loadOrCreateInbox()
+	doc, err := a.loadOrCreateBoard(targetBoard)
 	if err != nil {
 		return CaptureResult{}, err
 	}
@@ -291,7 +291,7 @@ func (a *App) CaptureSubmit(text string) (CaptureResult, error) {
 	case "link":
 		label = "link"
 	}
-	msg := toastMessage(label)
+	msg := toastMessage(doc.Title, label)
 	if a.ctx != nil {
 		runtime.EventsEmit(a.ctx, "inbox:captured", doc.ID)
 	}
@@ -299,7 +299,15 @@ func (a *App) CaptureSubmit(text string) (CaptureResult, error) {
 	return CaptureResult{BoardID: doc.ID, Kind: kind, Message: msg}, nil
 }
 
-func (a *App) loadOrCreateInbox() (store.BoardDoc, error) {
+// loadOrCreateBoard devolve o quadro escolhido no modal. Sem escolha (ou com id
+// que não existe mais), cai no "Inbox", criando-o se for a primeira captura.
+func (a *App) loadOrCreateBoard(targetID string) (store.BoardDoc, error) {
+	if targetID != "" {
+		if doc, err := a.board.Load(targetID); err == nil {
+			return doc, nil
+		}
+		logStart("captura: quadro %s não encontrado, usando o Inbox", targetID)
+	}
 	metas, err := a.board.List()
 	if err != nil {
 		return store.BoardDoc{}, err
@@ -318,11 +326,14 @@ func (a *App) loadOrCreateInbox() (store.BoardDoc, error) {
 	return a.board.Create(inboxTitle)
 }
 
-func toastMessage(label string) string {
-	if label == "" {
-		return "Inbox: nada salvo"
+func toastMessage(boardTitle, label string) string {
+	if boardTitle == "" {
+		boardTitle = inboxTitle
 	}
-	return "Inbox: " + label + " salvo"
+	if label == "" {
+		return boardTitle + ": nada salvo"
+	}
+	return boardTitle + ": " + label + " salvo"
 }
 
 // notifyCapture mostra o aviso nativo. Falhar aqui nunca derruba a captura.

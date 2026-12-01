@@ -33,7 +33,7 @@ export function App() {
   // confirmação do "limpar quadro" (exclui tudo de uma vez, com undo)
   const [confirmClear, setConfirmClear] = useState(false);
   // modal da captura rápida (atalho global abre; o botão da topbar também)
-  const [capture, setCapture] = useState<{ text: string } | null>(null);
+  const [capture, setCapture] = useState<{ text: string; target: string } | null>(null);
   const [captureMsg, setCaptureMsg] = useState('');
   // ferramenta de desenho vive aqui para a topbar e a barra flutuante compartilharem
   const [tool, setTool] = useState<Tool>('select');
@@ -131,11 +131,18 @@ export function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  /** abre o modal de captura já apontando para o Inbox (se ele existir) */
+  const openCapture = (text: string) => {
+    const inbox = boards.find((b) => b.title.trim().toLowerCase() === 'inbox');
+    setCapture({ text, target: inbox?.id ?? '' });
+  };
+
   // atalho global: o Go traz a janela para frente e manda o clipboard pronto
   useEffect(() => {
-    const off = backend?.onCaptureOpen?.((text) => setCapture({ text }));
+    const off = backend?.onCaptureOpen?.((text) => openCapture(text));
     return () => off?.();
-  }, []);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [boards]);
 
   // aviso do Inbox some sozinho
   useEffect(() => {
@@ -148,7 +155,7 @@ export function App() {
     if (!backend?.captureSubmit) return;
     // comita o que está em edição antes de o Go escrever no mesmo quadro
     await flushNow();
-    const res = await backend.captureSubmit(text);
+    const res = await backend.captureSubmit(text, capture?.target ?? '');
     setCapture(null);
     setCaptureMsg(res.message);
     await refreshBoards();
@@ -380,7 +387,7 @@ export function App() {
           </button>
           <button
             className="btn ghost"
-            onClick={() => setCapture({ text: '' })}
+            onClick={() => openCapture('')}
             title="Captura rápida para o Inbox (atalho: Ctrl+Alt+C em qualquer lugar)"
           >
             capturar
@@ -485,7 +492,14 @@ export function App() {
       )}
 
       {capture && (
-        <CaptureModal initial={capture.text} onSubmit={submitCapture} onCancel={() => setCapture(null)} />
+        <CaptureModal
+          initial={capture.text}
+          boards={boards.map((b) => ({ id: b.id, title: b.title }))}
+          target={capture.target}
+          onTarget={(id) => setCapture((c) => (c ? { ...c, target: id } : c))}
+          onSubmit={submitCapture}
+          onCancel={() => setCapture(null)}
+        />
       )}
 
       {captureMsg && <div className="toast">{captureMsg}</div>}
