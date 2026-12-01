@@ -10,15 +10,13 @@ import (
 	"path/filepath"
 	"sync/atomic"
 	"time"
-	"unsafe"
 
 	"github.com/wailsapp/wails/v2"
 	"github.com/wailsapp/wails/v2/pkg/options"
 	"github.com/wailsapp/wails/v2/pkg/options/assetserver"
-	"golang.org/x/sys/windows"
 )
 
-// logStart grava a inicialização em %APPDATA%\mesa\mesa.log.
+// logStart grava a inicialização no log do app (caminho por sistema).
 // O binário GUI não tem console: sem isso, uma falha de boot é invisível.
 func logStart(format string, args ...any) {
 	base, err := os.UserConfigDir()
@@ -33,29 +31,6 @@ func logStart(format string, args ...any) {
 	}
 	defer f.Close()
 	fmt.Fprintf(f, "%s %s\n", time.Now().Format("2006-01-02 15:04:05"), fmt.Sprintf(format, args...))
-}
-
-// aviso mostra uma caixa nativa — usado quando o app não consegue abrir.
-func aviso(titulo, texto string) {
-	t, err1 := windows.UTF16PtrFromString(texto)
-	c, err2 := windows.UTF16PtrFromString(titulo)
-	if err1 != nil || err2 != nil {
-		return
-	}
-	_, _, _ = procMessageBox.Call(0, uintptr(unsafe.Pointer(t)), uintptr(unsafe.Pointer(c)), 0x10) // MB_ICONERROR|MB_OK
-}
-
-var procMessageBox = windows.NewLazySystemDLL("user32.dll").NewProc("MessageBoxW")
-
-// ensureSingleInstance evita duas janelas escrevendo no mesmo arquivo de quadro.
-// (mutex nomeado do Windows; some quando o processo morre)
-func ensureSingleInstance() bool {
-	name, err := windows.UTF16PtrFromString(`Local\mesa-single-instance`)
-	if err != nil {
-		return true
-	}
-	_, err = windows.CreateMutex(nil, false, name)
-	return err != windows.ERROR_ALREADY_EXISTS
 }
 
 func randomName() string {
@@ -118,7 +93,7 @@ Rode: npm run build && wails build`)
 
 Detalhe: `+err.Error()+`
 
-Log: %APPDATA%\mesa\mesa.log`)
+Log: `+logHint()+``)
 		return
 	}
 	if !domReady.Load() {
@@ -128,7 +103,7 @@ Log: %APPDATA%\mesa\mesa.log`)
 Se este binário veio de "go build", ele não funciona:
 use "npm run wails:build".
 
-Log: %APPDATA%\mesa\mesa.log`)
+Log: `+logHint()+``)
 		return
 	}
 	logStart("saiu sem erro")

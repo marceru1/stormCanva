@@ -1,17 +1,17 @@
 // Atalho global de captura para o Inbox.
 //
-// O Wails v2 não tem atalho global; usamos RegisterHotKey do Windows via
-// golang.design/x/hotkey. O atalho vale enquanto o app está aberto — inclusive
-// atrás de outras janelas e sem trazê-lo para frente. Com o app fechado não há
-// atalho: ainda não existe bandeja/tray.
+// O Wails v2 não tem atalho global; usamos golang.design/x/hotkey, que no
+// Windows chama RegisterHotKey e no macOS registra um hotkey do Carbon (a
+// combinação em si vive em hotkey_windows.go / hotkey_darwin.go, porque as
+// constantes de modificador e tecla mudam por sistema). O atalho vale enquanto
+// o app está aberto — inclusive atrás de outras janelas e sem trazê-lo para
+// frente. Com o app fechado não há atalho: ainda não existe bandeja/tray.
 package main
 
 import (
 	"runtime"
 	"sync"
 	"time"
-
-	"golang.design/x/hotkey"
 )
 
 type hotkeyManager struct {
@@ -41,12 +41,12 @@ func (m *hotkeyManager) run(a *App) {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 
-	hk := hotkey.New([]hotkey.Modifier{hotkey.ModCtrl, hotkey.ModAlt}, hotkey.KeyC)
+	hk := newCaptureHotkey()
 	if err := hk.Register(); err != nil {
-		logStart("atalho global Ctrl+Alt+C indisponível: %v", err)
+		logStart("atalho global %s indisponível: %v", captureHotkeyLabel, err)
 		return
 	}
-	logStart("atalho global Ctrl+Alt+C registrado")
+	logStart("atalho global %s registrado", captureHotkeyLabel)
 
 	for {
 		select {

@@ -15,7 +15,6 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"git.sr.ht/~jackmordaunt/go-toast/v2"
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 	"golang.design/x/clipboard"
 
@@ -334,14 +333,6 @@ func toastMessage(boardTitle, label string) string {
 		return boardTitle + ": nada salvo"
 	}
 	return boardTitle + ": " + label + " salvo"
-}
-
-// notifyCapture mostra o aviso nativo. Falhar aqui nunca derruba a captura.
-func notifyCapture(body string) {
-	n := toast.Notification{AppID: "Storm Canva", Title: "Storm Canva", Body: body}
-	if err := n.Push(); err != nil {
-		logStart("captura: aviso não exibido: %v", err)
-	}
 }
 
 // readClipboardText devolve vazio quando não há texto; serve para pré-preencher

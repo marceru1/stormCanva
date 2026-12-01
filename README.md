@@ -35,6 +35,36 @@ Para levar os quadros para outro PC: feche o app e copie `%APPDATA%\mesa\boards`
 
 ---
 
+## Rodar no macOS
+
+O código é portátil (Go + Wails), mas **o binário do macOS precisa ser gerado num Mac**:
+o Wails usa cgo para falar com o WebKit/Cocoa, e não existe cross-compile de Windows para macOS.
+
+Pré-requisitos no Mac: **Xcode Command Line Tools** (`xcode-select --install`),
+**Go 1.26+**, **Node 24+** e **Wails v2** (`go install github.com/wailsapp/wails/v2/cmd/wails@latest`).
+
+```bash
+npm install
+wails build -platform darwin/universal   # .app Intel + Apple Silicon em build/bin/
+open build/bin/Storm\ Canva.app
+```
+
+O que muda por sistema (tudo isolado por arquivo com build tag):
+
+| Peça | Windows | macOS |
+|---|---|---|
+| instância única | `CreateMutex` nomeado (`platform_windows.go`) | `flock` no `~/Library/Application Support/mesa/mesa.lock` (`platform_darwin.go`) |
+| atalho de captura | `Ctrl+Alt+C` (`hotkey_windows.go`) | `Ctrl+Option+C` (`hotkey_darwin.go`) |
+| aviso de erro | `MessageBoxW` | `osascript display alert` |
+| notificação da captura | toast do Windows | `osascript display notification` |
+| revelar dados | `explorer.exe` | `open` |
+
+Os quadros ficam em `~/Library/Application Support/mesa/` (mesma pasta `boards/` + `media/`).
+Limite conhecido: o app do Mac **não é assinado nem notarizado** — no primeiro uso o Gatekeeper
+pede para liberar em *Ajustes do Sistema → Privacidade e Segurança → Abrir assim mesmo*.
+
+---
+
 ## Rodar do código
 
 Pré-requisitos: **Go 1.26+** (é o que o `go.mod` declara), **Node 24+** e **Wails v2**.

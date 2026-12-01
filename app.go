@@ -8,7 +8,6 @@ import (
 	"net"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -296,7 +295,7 @@ func (a *App) RevealDataDir() {
 	if a.dataDir == "" {
 		return
 	}
-	_ = exec.Command("explorer.exe", a.dataDir).Start()
+	revealDir(a.dataDir)
 }
 
 func (a *App) OpenExternal(url string) error {
