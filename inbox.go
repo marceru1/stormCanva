@@ -228,6 +228,23 @@ func (a *App) captureToInbox() error {
 	text := readClipboardText()
 	kind, content := clipboardElement(text)
 
+	// URL de imagem: em vez de um cartão de link, baixa e põe a imagem no quadro.
+	imgW, imgH := 0, 0
+	if kind == "link" {
+		if raw, ext, w, h, err := downloadImage(text); err == nil {
+			if rel, saveErr := a.saveMedia("captura"+ext, raw); saveErr == nil {
+				imgW, imgH = imageBoxFor(w, h, inboxImageMaxW, inboxImageMaxH)
+				kind = "image"
+				content = map[string]any{"url": rel, "name": "captura" + ext}
+				text = ""
+			} else {
+				logStart("captura: falha ao salvar imagem: %v", saveErr)
+			}
+		} else {
+			logStart("captura: link não virou imagem: %v", err)
+		}
+	}
+
 	var shot *screenShot
 	if s, err := a.captureScreen(); err != nil {
 		logStart("captura: print ignorado: %v", err)
@@ -267,10 +284,14 @@ func (a *App) captureToInbox() error {
 	}
 	if savedText {
 		h := cardHeight(text)
-		if kind == "link" {
+		w := cardWidth
+		switch kind {
+		case "link":
 			h = linkHeight
+		case "image":
+			w, h = imgW, imgH
 		}
-		doc.Elements = append(doc.Elements, newInboxElement(doc.ID, kind, content, x, y, cardWidth, h))
+		doc.Elements = append(doc.Elements, newInboxElement(doc.ID, kind, content, x, y, w, h))
 	}
 
 	// seq é o contador de alterações do quadro, igual ao que o frontend mantém.
@@ -282,7 +303,14 @@ func (a *App) captureToInbox() error {
 	if a.ctx != nil {
 		runtime.EventsEmit(a.ctx, "inbox:captured", doc.ID)
 	}
-	notifyCapture(toastMessage(savedText, shot != nil))
+	label := ""
+	if savedText {
+		label = "texto"
+		if kind == "image" {
+			label = "imagem"
+		}
+	}
+	notifyCapture(toastMessage(label, shot != nil))
 	return nil
 }
 
@@ -307,14 +335,16 @@ func (a *App) loadOrCreateInbox() (store.BoardDoc, error) {
 	return a.board.Create(inboxTitle)
 }
 
-func toastMessage(text, print bool) string {
+func toastMessage(label string, print bool) string {
 	switch {
-	case text && print:
-		return "Inbox: print + texto salvos"
+	case label != "" && print:
+		return "Inbox: print + " + label + " salvos"
 	case print:
 		return "Inbox: print salvo"
+	case label != "":
+		return "Inbox: " + label + " salvo"
 	default:
-		return "Inbox: texto salvo"
+		return "Inbox: nada salvo"
 	}
 }
 
