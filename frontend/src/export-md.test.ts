@@ -95,7 +95,7 @@ test('quadro com os 7 tipos, na ordem visual', () => {
       '',
       '## Seção A',
       '',
-      '## Olá',
+      '### Olá',
       '',
       '**forte**',
       '',
@@ -112,7 +112,7 @@ test('quadro com os 7 tipos, na ordem visual', () => {
       '',
       '![Foto](media/foto.png)',
       '',
-      '_(anotação desenhada)_',
+      '> _1 anotação desenhada não entra no markdown._',
       '',
     ),
   );
@@ -249,13 +249,47 @@ test('imagem: URL da porta local vira caminho relativo', () => {
   assert.ok(md.includes('![Foto](media/foto.jpg)'));
 });
 
-test('desenho: vira uma anotação textual', () => {
+test('desenho: fica fora do corpo e é contado no rodapé', () => {
   const md = boardToMarkdown({
     title: 'T',
-    elements: [el('d', 'draw', 0, 0)],
+    elements: [el('d1', 'draw', 0, 0), el('d2', 'draw', 0, 10)],
     now: NOW,
   });
-  assert.ok(md.includes('_(anotação desenhada)_'));
+  assert.ok(!md.includes('anotação desenhada)'), md);
+  assert.ok(md.includes('> _2 anotações desenhadas não entram no markdown._'), md);
+});
+
+test('moldura com o mesmo nome do quadro não repete o título', () => {
+  const md = boardToMarkdown({
+    title: 'Sprint 12',
+    elements: [el('b', 'board', 0, 0, { title: 'Sprint 12' }), el('c', 'card', 2, 2, { text: 'texto' })],
+    now: NOW,
+  });
+  assert.equal(md.match(/^#\s+Sprint 12$/gm)?.length, 1, md);
+  assert.ok(!md.includes('## Sprint 12'), md);
+});
+
+test('cartão dentro da moldura herda um título a menos e acompanha a seção', () => {
+  const moldura = { ...el('b', 'board', 0, 0, { title: 'Seção' }), w: 60, h: 60 };
+  const dentro = el('c', 'card', 4, 4, { text: '# Título do cartão\n\ncorpo' });
+  const fora = el('d', 'card', 200, 200, { text: '# Outro' });
+  const md = boardToMarkdown({ title: 'Doc', elements: [moldura, dentro, fora], now: NOW });
+
+  assert.ok(md.includes('## Seção'), md);
+  assert.ok(md.includes('### Título do cartão'), md);
+  // o cartão de fora continua em nível 2 (só um rebaixamento)
+  assert.ok(md.includes('## Outro'), md);
+  // e o de dentro sai antes do de fora
+  assert.ok(md.indexOf('Título do cartão') < md.indexOf('## Outro'), md);
+});
+
+test('imagem: usa o name guardado quando não tem título', () => {
+  const md = boardToMarkdown({
+    title: 'T',
+    elements: [el('i', 'image', 0, 0, { url: 'media/abc123.png', name: 'print da tela.png' })],
+    now: NOW,
+  });
+  assert.ok(md.includes('![print da tela.png](media/abc123.png)'), md);
 });
 
 // ---------------------------------------------------------------- nome de arquivo
