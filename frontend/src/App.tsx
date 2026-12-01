@@ -131,6 +131,20 @@ export function App() {
     }
   };
 
+  const addTodo = () => {
+    const id = store.createElement({
+      type: 'todo',
+      ...center(),
+      w: 30,
+      h: 20,
+      content: { items: [{ id: crypto.randomUUID(), text: '', done: false }] },
+    });
+    if (id) {
+      store.setSelection([id]);
+      store.setEditing(id);
+    }
+  };
+
   const addBoard = () => {
     const id = store.createElement({
       type: 'board',
@@ -223,6 +237,7 @@ export function App() {
 
         <div className="topbar-actions">
           <button className="btn ghost" onClick={addCard} title="Novo cartão">+ cartão</button>
+          <button className="btn ghost" onClick={addTodo} title="Nova lista de tarefas">+ tarefas</button>
           <button className="btn ghost" onClick={addBoard} title="Novo quadro aninhado">+ quadro</button>
           <button className="btn ghost" onClick={addLink} title="Novo link">+ link</button>
           <button className="btn ghost" onClick={() => void addImage()} title="Nova imagem">+ imagem</button>
