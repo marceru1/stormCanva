@@ -106,6 +106,13 @@ body {
 }
 .btn.ghost:disabled:hover { background: transparent; color: var(--muted); }
 
+/* ação destrutiva: "limpar quadro" e o confirmar do diálogo */
+.btn.ghost.danger { color: #b33a3a; }
+.btn.ghost.danger:hover { background: #fdeaea; color: #b33a3a; }
+.btn.ghost.danger:disabled:hover { background: transparent; color: #b33a3a; }
+.btn.primary.danger { background: #b33a3a; border-color: #b33a3a; }
+.btn.primary.danger:hover { background: #9c3030; border-color: #9c3030; }
+
 .topbar-right { margin-left: auto; display: flex; align-items: center; gap: 12px; }
 
 .status {

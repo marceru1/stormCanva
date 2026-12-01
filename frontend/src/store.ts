@@ -156,6 +156,19 @@ function applyTo(elements: Record<string, MnElement>, a: Action): Record<string,
       delete next[a.payload.id];
       return next;
     }
+    case 'elements.delete': {
+      const next = { ...elements };
+      for (const id of a.payload.ids) delete next[id];
+      return next;
+    }
+    case 'elements.create': {
+      const next = { ...elements };
+      for (const el of a.payload.elements) {
+        const prev = next[el.id];
+        next[el.id] = prev ? { ...prev, ...el, version: prev.version + 1 } : el;
+      }
+      return next;
+    }
     default:
       return elements;
   }
@@ -222,6 +235,14 @@ function inverseDraft(a: Action): Draft | null {
       const el = els[a.payload.id];
       if (!el) return null;
       return { type: 'element.create', boardId: a.boardId, payload: { element: el } };
+    }
+    case 'elements.delete': {
+      const elements = a.payload.ids.map((id) => els[id]).filter(Boolean);
+      return elements.length ? { type: 'elements.create', boardId: a.boardId, payload: { elements } } : null;
+    }
+    case 'elements.create': {
+      const ids = a.payload.elements.map((el) => el.id).filter((id) => els[id]);
+      return ids.length ? { type: 'elements.delete', boardId: a.boardId, payload: { ids } } : null;
     }
     default:
       return null;
@@ -318,6 +339,15 @@ export function updateContent(id: string, content: Record<string, unknown>) {
   const boardId = state.boardId;
   if (!boardId) return;
   perform({ id: crypto.randomUUID(), boardId, type: 'element.update', payload: { id, content } });
+}
+
+/** Exclui todos os elementos do quadro como UM passo de undo (Ctrl+Z volta tudo). */
+export function clearBoard() {
+  const boardId = state.boardId;
+  const ids = Object.keys(state.elements);
+  if (!boardId || !ids.length) return;
+  perform({ id: crypto.randomUUID(), boardId, type: 'elements.delete', payload: { ids } });
+  patch({ selection: [], editing: null });
 }
 
 export function deleteElements(ids: string[]) {

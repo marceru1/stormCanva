@@ -39,4 +39,8 @@ export type Action =
   // absolutos precisam acompanhar w/h e x/y na mesma ação de undo.
   | { id: string; boardId: string; type: 'element.resize'; payload: { id: string; w: number; h: number; content?: Record<string, unknown> } }
   | { id: string; boardId: string; type: 'elements.move'; payload: { moves: MoveItem[] } }
-  | { id: string; boardId: string; type: 'element.delete'; payload: { id: string } };
+  | { id: string; boardId: string; type: 'element.delete'; payload: { id: string } }
+  // Várias remoções numa ação só: é o que faz "limpar quadro" virar UM undo.
+  | { id: string; boardId: string; type: 'elements.delete'; payload: { ids: string[] } }
+  // Várias criações numa ação só: é o inverso de elements.delete.
+  | { id: string; boardId: string; type: 'elements.create'; payload: { elements: MnElement[] } };

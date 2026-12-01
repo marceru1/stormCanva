@@ -25,6 +25,8 @@ export function App() {
   const [error, setError] = useState<string | null>(null);
   const [dataDir, setDataDir] = useState('');
   const [dialog, setDialog] = useState<{ kind: 'link' | 'image'; value: string } | null>(null);
+  // confirmação do "limpar quadro" (exclui tudo de uma vez, com undo)
+  const [confirmClear, setConfirmClear] = useState(false);
   // ferramenta de desenho vive aqui para a topbar e a barra flutuante compartilharem
   const [tool, setTool] = useState<Tool>('select');
   // frames ficam congelados ao apresentar: mexer na seleção não muda a sequência
@@ -239,6 +241,7 @@ export function App() {
   };
 
   const statusLabel = s.status === 'offline' ? 'não salvou' : 'salvo';
+  const total = Object.keys(s.elements).length;
 
   const presentable = useMemo(
     () => presentFrames(Object.values(s.elements), s.selection),
@@ -321,6 +324,14 @@ export function App() {
           <button className="btn ghost" onClick={() => void newBoard()} title="Novo quadro">+ pasta</button>
           <button className="btn ghost" onClick={() => void doImport()} title="Importar quadro (.json)">importar</button>
           <button className="btn ghost" onClick={() => void doExport()} title="Exportar quadro (.json)">exportar</button>
+          <button
+            className="btn ghost danger"
+            onClick={() => setConfirmClear(true)}
+            disabled={total === 0}
+            title={total === 0 ? 'O quadro já está vazio' : 'Excluir todos os elementos deste quadro'}
+          >
+            limpar
+          </button>
           <span className="layout-group" title="auto-layout: reposiciona a seleção (ou todos os cartões)">
             <span className="layout-label">auto-layout</span>
             <button className="btn ghost small" onClick={() => store.autoLayout('grid')} title="auto-layout: grade">
@@ -372,6 +383,39 @@ export function App() {
             <div className="dialog-actions">
               <button className="btn" onClick={() => setDialog(null)}>cancelar</button>
               <button className="btn primary" onClick={submitDialog}>adicionar</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {confirmClear && (
+        <div className="dialog-backdrop" onPointerDown={() => setConfirmClear(false)}>
+          <div
+            className="dialog"
+            onPointerDown={(e) => e.stopPropagation()}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') setConfirmClear(false);
+            }}
+          >
+            <h2>Limpar quadro</h2>
+            <p className="dialog-hint">
+              Excluir os <strong>{total}</strong> elementos de “{s.title}”? Isso inclui os travados.
+              <br />
+              Dá para desfazer com <strong>Ctrl+Z</strong>.
+            </p>
+            <div className="dialog-actions">
+              <button className="btn" autoFocus onClick={() => setConfirmClear(false)}>
+                cancelar
+              </button>
+              <button
+                className="btn primary danger"
+                onClick={() => {
+                  store.clearBoard();
+                  setConfirmClear(false);
+                }}
+              >
+                excluir tudo
+              </button>
             </div>
           </div>
         </div>
