@@ -36,12 +36,19 @@ export type DesktopBackend = {
   onNewBoard?: (cb: () => void) => () => void;
   onImport?: (cb: () => void) => () => void;
   onExport?: (cb: () => void) => () => void;
+  /** captura global: o Inbox pode ter sido criado/alterado por fora da UI */
+  onInboxCapture?: (cb: () => void) => () => void;
 };
 
 type WailsApp = Record<string, (...args: any[]) => Promise<any>>;
 
+/** Eventos do runtime do Wails (não são métodos do App). */
+type WailsRuntime = { EventsOn?: (event: string, cb: (...args: any[]) => void) => () => void };
+
 const wailsApp: WailsApp | undefined = (window as unknown as { go?: { main?: { App?: WailsApp } } }).go
   ?.main?.App;
+
+const wailsRuntime = (window as unknown as { runtime?: WailsRuntime }).runtime;
 
 const toBase64 = (bytes: Uint8Array): string => {
   let binary = '';
@@ -73,6 +80,9 @@ export const backend: DesktopBackend | undefined = wailsApp
       revealDataDir: () => wailsApp.RevealDataDir(),
       openExternal: (url) => wailsApp.OpenExternal(url),
       fetchLinkPreview: (url) => wailsApp.FetchLinkPreview(url),
+      onInboxCapture: wailsRuntime?.EventsOn
+        ? (cb) => wailsRuntime.EventsOn!('inbox:captured', cb)
+        : undefined,
     }
   : undefined;
 

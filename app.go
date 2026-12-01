@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/wailsapp/wails/v2/pkg/runtime"
@@ -28,6 +29,18 @@ type App struct {
 	mediaDir  string
 	mediaBase string
 	board     *store.Store
+
+	// boardMu serializa a leitura/gravação do quadro aberto com a recarga do
+	// Inbox feita pela captura (ver captureToInbox em inbox.go).
+	boardMu     sync.Mutex
+	openBoardID string
+
+	// captureMu garante uma captura por vez (clipboard + print).
+	captureMu sync.Mutex
+
+	// hotkeyMu protege o ponteiro do atalho global entre startup e beforeClose.
+	hotkeyMu sync.Mutex
+	hotkey   *hotkeyManager
 }
 
 func NewApp() *App { return &App{} }
@@ -50,6 +63,7 @@ func (a *App) startup(ctx context.Context) {
 		fmt.Printf("[mesa] %d arquivo(s) de mídia órfão(s) removido(s)\n", removed)
 	}
 	fmt.Printf("[mesa] dados em %s\n", a.dataDir)
+	a.startHotkey()
 }
 
 // flushGrace é o tempo máximo que o fechamento espera pelo flush do renderer.
@@ -61,6 +75,8 @@ const flushGrace = 150 * time.Millisecond
 // a chamada (não devolve resultado), por isso esperamos um tempo fixo e curto —
 // limite duro que nunca trava o fechamento se o JS não responder.
 func (a *App) beforeClose(_ context.Context) bool {
+	// larga o atalho global antes de a janela sumir
+	a.stopHotkey()
 	if a.ctx != nil {
 		runtime.WindowExecJS(a.ctx, "window.__mesaFlush && window.__mesaFlush()")
 		time.Sleep(flushGrace)
@@ -130,7 +146,17 @@ func (a *App) LoadBoard(id string) (store.BoardDoc, error) {
 	if a.board == nil {
 		return store.BoardDoc{}, errors.New("armazenamento indisponível")
 	}
-	return a.board.Load(id)
+	// A captura do Inbox usa o mesmo mutex: ou ela termina antes (e o quadro
+	// aberto já vem com os elementos novos), ou o Inbox é dado como aberto e a
+	// captura é ignorada — nunca uma gravação por cima da outra.
+	a.boardMu.Lock()
+	defer a.boardMu.Unlock()
+	doc, err := a.board.Load(id)
+	if err != nil {
+		return store.BoardDoc{}, err
+	}
+	a.openBoardID = id
+	return doc, nil
 }
 
 func (a *App) SaveBoard(doc store.BoardDoc) (store.BoardMeta, error) {

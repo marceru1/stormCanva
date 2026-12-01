@@ -119,6 +119,14 @@ export function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // captura global: o Inbox pode ter nascido ou mudado por fora da UI —
+  // recarrega a lista para ele aparecer no seletor sem reiniciar o app
+  useEffect(() => {
+    const off = backend?.onInboxCapture?.(() => void refreshBoards());
+    return () => off?.();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   const switchBoard = async (id: string) => {
     if (id === s.boardId) return;
     await flushNow();
