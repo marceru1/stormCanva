@@ -1,5 +1,14 @@
 import { useSyncExternalStore } from 'react';
 import type { Action, MnElement } from './protocol.ts';
+import {
+  alignRects,
+  distributeRects,
+  layoutColumn,
+  layoutGrid,
+  type AlignMode,
+  type Placed,
+  type Rect,
+} from './geometry.ts';
 
 export type View = { x: number; y: number; zoom: number };
 export type Status = 'online' | 'offline';
@@ -262,4 +271,63 @@ export function deleteElements(ids: string[]) {
     perform({ id: crypto.randomUUID(), boardId, type: 'element.delete', payload: { id } });
   }
   patch({ selection: [], editing: null });
+}
+
+// ---------- comandos de layout (alinhar / distribuir / auto-layout) ----------
+
+type Item = { id: string; rect: Rect };
+
+const rectOf = (el: MnElement): Rect => ({ x: el.x!, y: el.y!, w: el.w ?? 26, h: el.h ?? 8 });
+
+/** Ids da seleção que dá para posicionar (ignora board/auto e pais). */
+function selectionItems(): Item[] {
+  const items: Item[] = [];
+  for (const id of state.selection) {
+    const el = state.elements[id];
+    if (!el || el.section !== 'canvas' || el.x == null || el.y == null) continue;
+    items.push({ id, rect: rectOf(el) });
+  }
+  return items;
+}
+
+/** Aplica as posições numa única `elements.move` (um passo de undo). */
+function applyPositions(items: Item[], placed: Placed[]) {
+  const moves = items
+    .map((it, i) => ({ id: it.id, x: placed[i].x, y: placed[i].y }))
+    .filter((m) => {
+      const el = state.elements[m.id];
+      return el && (el.x !== m.x || el.y !== m.y);
+    });
+  if (moves.length) moveElements(moves);
+}
+
+/** Alinha a seleção (2+ elementos) pela bounding box dela. */
+export function alignSelection(mode: AlignMode) {
+  const items = selectionItems();
+  if (items.length < 2) return;
+  applyPositions(items, alignRects(items.map((i) => i.rect), mode));
+}
+
+/** Distribui a seleção (3+ elementos) com vãos iguais. */
+export function distributeSelection(axis: 'x' | 'y') {
+  const items = selectionItems();
+  if (items.length < 3) return;
+  applyPositions(items, distributeRects(items.map((i) => i.rect), axis));
+}
+
+/**
+ * Auto-layout da seleção; sem seleção, de todos os cartões do quadro.
+ * Grade ou coluna, sempre mexendo em tudo de uma vez (um undo).
+ */
+export function autoLayout(kind: 'grid' | 'column') {
+  const selected = selectionItems();
+  const items = selected.length
+    ? selected
+    : Object.values(state.elements)
+        .filter((el) => el.section === 'canvas' && el.type === 'card' && el.x != null && el.y != null)
+        .map((el) => ({ id: el.id, rect: rectOf(el) }));
+  if (!items.length) return;
+
+  const rects = items.map((i) => i.rect);
+  applyPositions(items, kind === 'grid' ? layoutGrid(rects) : layoutColumn(rects));
 }

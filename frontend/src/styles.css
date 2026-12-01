@@ -68,7 +68,24 @@ body {
 .board-title:hover { border-color: var(--line); }
 .board-title:focus { outline: none; border-color: var(--brand); background: #fff; }
 
-.topbar-actions { display: flex; gap: 4px; }
+.topbar-actions { display: flex; align-items: center; gap: 4px; min-width: 0; }
+
+.layout-group {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: 4px;
+  padding-left: 8px;
+  border-left: 1px solid var(--line);
+}
+.layout-label {
+  font: 600 10px/1 var(--mono);
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  padding-right: 2px;
+  white-space: nowrap;
+}
 
 .btn {
   font: 600 12.5px/1 inherit;
@@ -134,6 +151,15 @@ body {
   contain: layout paint;
 }
 .el.is-selected { border-color: var(--brand); box-shadow: 0 0 0 2px var(--brand-soft), var(--shadow); }
+
+/* guias magnéticas: 1 px na tela, independente do zoom */
+.guide {
+  position: absolute;
+  background: var(--brand);
+  opacity: 0.9;
+  pointer-events: none;
+  z-index: 4;
+}
 
 .el-card { min-height: 100px; padding: 14px 14px 12px; display: flex; flex-direction: column; }
 .el-body {
@@ -393,3 +419,16 @@ body {
 .ctx-menu button:hover { background: var(--brand-soft); color: var(--brand); }
 .ctx-menu button.danger { color: #b33a3a; }
 .ctx-menu button.danger:hover { background: #fdeaea; color: #b33a3a; }
+.ctx-menu button:disabled { color: #b6afa4; cursor: default; pointer-events: none; }
+.ctx-menu button:disabled:hover { background: transparent; }
+
+.ctx-sep { height: 1px; margin: 4px 2px; background: var(--line); }
+.ctx-label {
+  font: 600 10px/1 var(--mono);
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  padding: 5px 10px 3px;
+}
+.ctx-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 2px; }
+.ctx-grid button { padding: 7px 9px; }

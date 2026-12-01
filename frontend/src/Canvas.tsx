@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { GU, clamp, pushOut, screenToWorld, snapToGrid } from './geometry.ts';
+import { GU, clamp, pushOut, screenToWorld, snapRects, snapToGrid, type Guide } from './geometry.ts';
 import * as store from './store.ts';
 import { backend } from './platform.ts';
 import { ElementView } from './ElementView.tsx';
@@ -18,6 +18,7 @@ export function Canvas() {
   const resizeRef = useRef<{ id: string; w: number; h: number } | null>(null);
 
   const [dragPos, setDragPos] = useState<Record<string, { x: number; y: number }>>({});
+  const [guides, setGuides] = useState<Guide[]>([]);
   const [resizeSize, setResizeSize] = useState<{ id: string; w: number; h: number } | null>(null);
   const [canvasSize, setCanvasSize] = useState({ w: 0, h: 0 });
   const [menu, setMenu] = useState<{ id: string; x: number; y: number } | null>(null);
@@ -71,17 +72,55 @@ export function Canvas() {
       }
 
       if (it.mode === 'drag') {
-        const dx = p.x - it.start.x;
-        const dy = p.y - it.start.y;
+        const dxGu = (p.x - it.start.x) / GU;
+        const dyGu = (p.y - it.start.y) / GU;
+        const state = store.getState();
+
+        // caixa que se move: a da seleção inteira, para a guia refletir o conjunto
+        let minX = Infinity;
+        let minY = Infinity;
+        let maxX = -Infinity;
+        let maxY = -Infinity;
+        for (const [id, origin] of it.origins) {
+          const el = state.elements[id];
+          const w = el?.w ?? 26;
+          const h = el?.h ?? 8;
+          minX = Math.min(minX, origin.x + dxGu);
+          minY = Math.min(minY, origin.y + dyGu);
+          maxX = Math.max(maxX, origin.x + dxGu + w);
+          maxY = Math.max(maxY, origin.y + dyGu + h);
+        }
+
+        let snapDx = 0;
+        let snapDy = 0;
+        let nextGuides: Guide[] = [];
+        if (Number.isFinite(minX)) {
+          const others = Object.values(state.elements).filter(
+            (el) => el.section === 'canvas' && el.x != null && el.y != null && !it.origins.has(el.id),
+          );
+          const snap = snapRects(
+            { x: minX, y: minY, w: maxX - minX, h: maxY - minY },
+            others.map((el) => ({
+              id: el.id,
+              rect: { x: el.x!, y: el.y!, w: el.w ?? 26, h: el.h ?? 8 },
+            })),
+            6 / state.view.zoom / GU, // 6 px de tela, em unidades de grade
+          );
+          snapDx = snap.dx;
+          snapDy = snap.dy;
+          nextGuides = snap.guides;
+        }
+
+        // arredonda o delta (não cada posição) para preservar os offsets do grupo
+        const ndx = Math.round(dxGu + snapDx);
+        const ndy = Math.round(dyGu + snapDy);
         const next: Record<string, { x: number; y: number }> = {};
         for (const [id, origin] of it.origins) {
-          next[id] = {
-            x: Math.round((origin.x * GU + dx) / GU),
-            y: Math.round((origin.y * GU + dy) / GU),
-          };
+          next[id] = { x: origin.x + ndx, y: origin.y + ndy };
         }
         dragPosRef.current = next;
         setDragPos(next);
+        setGuides(nextGuides);
         return;
       }
 
@@ -135,6 +174,7 @@ export function Canvas() {
 
         dragPosRef.current = {};
         setDragPos({});
+        setGuides([]);
       }
 
       if (it.mode === 'resize' && resizeRef.current) {
@@ -305,6 +345,7 @@ export function Canvas() {
     interaction.current = { mode: 'drag', start: p, primaryId: id, origins };
     dragPosRef.current = {};
     setDragPos({});
+    setGuides([]);
   };
 
   const openMenu = (e: React.MouseEvent, id: string) => {
@@ -314,11 +355,16 @@ export function Canvas() {
     if (store.getState().editing !== null) store.setEditing(null);
     const box = hostRef.current?.getBoundingClientRect();
     if (!box) return;
-    store.setSelection([id]);
+    // botão direito num item já selecionado preserva a seleção múltipla
+    // (é o que permite alinhar/distribuir o grupo pelo menu)
+    const current = store.getState().selection;
+    const selection = current.includes(id) ? current : [id];
+    store.setSelection(selection);
+    const menuHeight = selection.length >= 2 ? 430 : 190;
     setMenu({
       id,
       x: Math.min(e.clientX - box.left, Math.max(0, box.width - 200)),
-      y: Math.min(e.clientY - box.top, Math.max(0, box.height - 190)),
+      y: Math.min(e.clientY - box.top, Math.max(0, box.height - menuHeight)),
     });
   };
 
@@ -476,6 +522,26 @@ export function Canvas() {
             onCommitText={(text) => commitText(el.id, text)}
           />
         ))}
+
+        {guides.map((g, i) => {
+          // a espessura é dividida pelo zoom para a guia ficar com 1 px de tela
+          const thickness = 1 / s.view.zoom;
+          const style =
+            g.axis === 'x'
+              ? {
+                  left: g.pos * GU - thickness / 2,
+                  top: g.from * GU,
+                  width: thickness,
+                  height: (g.to - g.from) * GU,
+                }
+              : {
+                  left: g.from * GU,
+                  top: g.pos * GU - thickness / 2,
+                  width: (g.to - g.from) * GU,
+                  height: thickness,
+                };
+          return <div key={`${g.axis}-${i}`} className="guide" style={style} />;
+        })}
       </div>
 
       {elements.length === 0 && (
@@ -527,6 +593,93 @@ export function Canvas() {
                   Remover título
                 </button>
               )}
+              {s.selection.length >= 2 && (
+                <>
+                  <div className="ctx-sep" />
+                  <span className="ctx-label">alinhar</span>
+                  <div className="ctx-grid">
+                    <button
+                      title="alinhar à esquerda"
+                      onClick={() => {
+                        store.alignSelection('left');
+                        setMenu(null);
+                      }}
+                    >
+                      esquerda
+                    </button>
+                    <button
+                      title="centralizar na horizontal"
+                      onClick={() => {
+                        store.alignSelection('centerX');
+                        setMenu(null);
+                      }}
+                    >
+                      centro (H)
+                    </button>
+                    <button
+                      title="alinhar à direita"
+                      onClick={() => {
+                        store.alignSelection('right');
+                        setMenu(null);
+                      }}
+                    >
+                      direita
+                    </button>
+                    <button
+                      title="alinhar ao topo"
+                      onClick={() => {
+                        store.alignSelection('top');
+                        setMenu(null);
+                      }}
+                    >
+                      topo
+                    </button>
+                    <button
+                      title="centralizar na vertical"
+                      onClick={() => {
+                        store.alignSelection('centerY');
+                        setMenu(null);
+                      }}
+                    >
+                      centro (V)
+                    </button>
+                    <button
+                      title="alinhar à base"
+                      onClick={() => {
+                        store.alignSelection('bottom');
+                        setMenu(null);
+                      }}
+                    >
+                      base
+                    </button>
+                  </div>
+                  <div className="ctx-sep" />
+                  <span className="ctx-label">distribuir</span>
+                  <div className="ctx-grid">
+                    <button
+                      title="distribuir com vãos iguais na horizontal"
+                      disabled={s.selection.length < 3}
+                      onClick={() => {
+                        store.distributeSelection('x');
+                        setMenu(null);
+                      }}
+                    >
+                      horizontal
+                    </button>
+                    <button
+                      title="distribuir com vãos iguais na vertical"
+                      disabled={s.selection.length < 3}
+                      onClick={() => {
+                        store.distributeSelection('y');
+                        setMenu(null);
+                      }}
+                    >
+                      vertical
+                    </button>
+                  </div>
+                </>
+              )}
+
               <button
                 onClick={() => {
                   duplicate(el);
