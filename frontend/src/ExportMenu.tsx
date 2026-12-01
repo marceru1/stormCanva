@@ -4,7 +4,8 @@
 import { useEffect, useRef, useState } from 'react';
 import * as store from './store.ts';
 import { backend } from './platform.ts';
-import { exportBoard } from './transport.ts';
+import { exportBoard, flushNow } from './transport.ts';
+import { boardToMarkdown, safeFileName } from './export-md.ts';
 import { renderBoardPng } from './export-png.ts';
 import { exportBoardPdf } from './export-pdf.ts';
 import { exportFileName } from './export-name.ts';
@@ -30,6 +31,18 @@ async function saveBlob(name: string, blob: Blob): Promise<void> {
   link.click();
   link.remove();
   setTimeout(() => URL.revokeObjectURL(url), 2000);
+}
+
+/**
+ * Leva o quadro para Markdown: monta o texto puro e pede o destino no diálogo
+ * nativo (`SaveFileBytes`). Sem backend (preview web), baixa pelo navegador.
+ */
+export async function exportBoardMarkdown(): Promise<void> {
+  // comita o rascunho em edição antes de ler o estado (mesma regra do export JSON)
+  await flushNow();
+  const s = store.getState();
+  const md = boardToMarkdown({ title: s.title, elements: Object.values(s.elements) });
+  await saveBlob(`${safeFileName(s.title)}.md`, new Blob([md], { type: 'text/markdown;charset=utf-8' }));
 }
 
 const currentTitle = () => store.getState().title;
@@ -68,6 +81,14 @@ export const EXPORT_ITEMS: ExportItem[] = [
     run: async () => {
       const pdf = await exportBoardPdf();
       await saveBlob(exportFileName(currentTitle(), 'pdf'), pdf);
+    },
+  },
+  {
+    key: 'md',
+    label: 'Markdown (.md)',
+    hint: 'texto, para colar em doc',
+    run: async () => {
+      await exportBoardMarkdown();
     },
   },
 ];
@@ -119,7 +140,7 @@ export function ExportMenu() {
         className="btn ghost"
         aria-haspopup="menu"
         aria-expanded={open}
-        title="Exportar o quadro (.json, .png ou .pdf)"
+        title="Exportar o quadro (.json, .png, .pdf ou .md)"
         onClick={() => {
           setOpen((value) => !value);
           setError('');

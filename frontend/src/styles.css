@@ -627,6 +627,10 @@ body {
 .ctx-menu button:hover { background: var(--brand-soft); color: var(--brand); }
 .ctx-menu button.danger { color: #b33a3a; }
 .ctx-menu button.danger:hover { background: #fdeaea; color: #b33a3a; }
+
+/* menu "exportar" ancorado no botão da topbar */
+.export-menu { position: relative; display: inline-flex; }
+.export-dropdown { top: calc(100% + 6px); right: 0; }
 /* ---------- desenho livre e formas ---------- */
 
 .btn.ghost.active { background: var(--brand-soft); color: var(--brand); }

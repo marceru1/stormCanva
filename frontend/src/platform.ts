@@ -23,7 +23,7 @@ export type DesktopBackend = {
   saveBoard(doc: BoardDoc): Promise<{ id: string; updatedAt: string; seq: number }>;
   deleteBoard(id: string): Promise<unknown>;
   exportBoard(id: string): Promise<string | null>;
-  /** grava bytes (PNG/PDF) no caminho escolhido; '' = cancelado */
+  /** grava bytes (PNG/PDF/MD) no caminho escolhido; '' = cancelado */
   saveFileBytes?: (name: string, data: Uint8Array) => Promise<string>;
   importBoard(): Promise<BoardMeta | null>;
   addMedia(name: string, bytes: Uint8Array): Promise<string>;
