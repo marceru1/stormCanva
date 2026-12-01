@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { GU, clamp, marqueeHits, pushOut, screenToWorld, snapRects, snapToGrid, type Guide } from './geometry.ts';
+import { GU, clamp, imageBox, marqueeHits, pushOut, screenToWorld, snapRects, snapToGrid, type Guide } from './geometry.ts';
+import { measureImage } from './image.ts';
+import { resolveMediaUrl } from './preview.ts';
 import * as store from './store.ts';
 import { expandSelection, groupIdOf, isLocked } from './selection.ts';
 import { backend } from './platform.ts';
@@ -445,12 +447,32 @@ export function Canvas({ tool, onToolChange, presenting = false, onCreate }: Pro
         const bytes = new Uint8Array(await file.arrayBuffer());
         const url = await backend.addMedia(file.name, bytes);
         const isImage = file.type.startsWith('image/') || /\.(png|jpe?g|webp|gif|bmp|avif)$/i.test(file.name);
+        // imagem nasce no tamanho natural (só encolhe se não couber na tela)
+        const box = isImage
+          ? imageBox(
+              await measureImage(resolveMediaUrl(url, store.getState().mediaBase)),
+              { w: window.innerWidth * 0.88, h: window.innerHeight * 0.8 },
+            )
+          : { w: 26, h: null };
+        // imagem entra no tamanho natural e nunca nasce fora da área visível
+        const v = store.getState().view;
+        const leftW = v.x / v.zoom / GU;
+        const topW = v.y / v.zoom / GU;
+        const visW = (canvasSize.w || window.innerWidth) / v.zoom / GU;
+        const visH = (canvasSize.h || window.innerHeight - 56) / v.zoom / GU;
+        const ih = box.h ?? 20;
+        const ix = isImage
+          ? Math.round(clamp(snapToGrid(p.x) - box.w / 2, leftW + 1, Math.max(leftW + 1, leftW + visW - box.w - 1)))
+          : x;
+        const iy = isImage
+          ? Math.round(clamp(snapToGrid(p.y) - 2, topW + 1, Math.max(topW + 1, topW + visH - ih - 1)))
+          : y;
         const id = store.createElement({
           type: isImage ? 'image' : 'link',
-          x,
-          y,
-          w: 26,
-          h: isImage ? 20 : null,
+          x: ix,
+          y: iy,
+          w: box.w,
+          h: box.h,
           content: isImage
             ? { url, name: file.name }
             : { url, title: file.name, site: 'arquivo local' },

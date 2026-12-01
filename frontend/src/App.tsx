@@ -5,6 +5,9 @@ import { presentFrames, type Frame } from './present.ts';
 import * as store from './store.ts';
 import { backend, type BoardMeta } from './platform.ts';
 import type { Tool } from './draw.ts';
+import { clamp, imageBox } from './geometry.ts';
+import { measureImage } from './image.ts';
+import { resolveMediaUrl } from './preview.ts';
 import {
   createBoard,
   exportBoard,
@@ -192,11 +195,35 @@ export function App() {
       store.setEditing(id);
     }
   };
+  /** tamanho inicial do cartão de imagem: natural, só encolhido se não couber na tela */
+  const imageBoxAt = async (url: string) => {
+    const src = resolveMediaUrl(url, store.getState().mediaBase);
+    const natural = await measureImage(src);
+    return imageBox(natural, { w: window.innerWidth * 0.88, h: window.innerHeight * 0.8 });
+  };
+
+  /** posiciona no clique, mas puxa para dentro se o cartão passar da área visível */
+  const place = (at: Pt, w: number, h: number) => {
+    const v = store.getState().view;
+    const left = v.x / v.zoom / 10;
+    const top = v.y / v.zoom / 10;
+    const visW = window.innerWidth / v.zoom / 10;
+    const visH = (window.innerHeight - 56) / v.zoom / 10;
+    const x = Math.round(at.x - w / 2);
+    const y = Math.round(at.y - 2);
+    return {
+      x: Math.round(clamp(x, left + 1, Math.max(left + 1, left + visW - w - 1))),
+      y: Math.round(clamp(y, top + 1, Math.max(top + 1, top + visH - h - 1))),
+    };
+  };
+
   const addImage = async (at?: Pt) => {
     if (backend?.pickImage) {
       const url = await backend.pickImage();
       if (!url) return;
-      const id = store.createElement({ type: 'image', ...spot(at, 26), w: 26, h: 20, content: { url } });
+      const box = await imageBoxAt(url);
+      const pos = at ? place(at, box.w, box.h) : spot(at, box.w);
+      const id = store.createElement({ type: 'image', ...pos, w: box.w, h: box.h, content: { url } });
       if (id) store.setSelection([id]);
       return;
     }
@@ -217,7 +244,7 @@ export function App() {
     }
   };
 
-  const submitDialog = () => {
+  const submitDialog = async () => {
     if (!dialog) return;
     const value = dialog.value.trim();
     const at = pendingAt;
@@ -237,7 +264,9 @@ export function App() {
       return;
     }
 
-    store.createElement({ type: 'image', ...spot(at, 26), w: 26, h: 20, content: { url: value } });
+    const box = await imageBoxAt(value);
+    const pos = at ? place(at, box.w, box.h) : spot(at, box.w);
+    store.createElement({ type: 'image', ...pos, w: box.w, h: box.h, content: { url: value } });
   };
 
   const statusLabel = s.status === 'offline' ? 'não salvou' : 'salvo';

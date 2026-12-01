@@ -6,6 +6,7 @@ import {
   pushOut,
   overlaps,
   marqueeHits,
+  imageBox,
   snapRects,
   alignRects,
   distributeRects,
@@ -235,4 +236,24 @@ test('marquee: clique sem arrasto (área 0x0) não seleciona', () => {
 
 test('marquee: área de altura 0 mas com largura ainda pega (arrasto na horizontal)', () => {
   assert.deepEqual(marqueeHits(items, rect(-1, 4, 60, 0)), ['a', 'b']);
+});
+
+// ---------- tamanho inicial do cartão de imagem ----------
+
+test('imageBox: usa o tamanho natural em unidades de grade', () => {
+  assert.deepEqual(imageBox({ w: 1200, h: 800 }, { w: 1600, h: 900 }), { w: 120, h: 80 });
+});
+
+test('imageBox: encolhe proporcional quando não cabe na tela', () => {
+  // 4000x3000 numa área de 1600x900 → escala 0.3 (limite é a altura)
+  assert.deepEqual(imageBox({ w: 4000, h: 3000 }, { w: 1600, h: 900 }), { w: 120, h: 90 });
+});
+
+test('imageBox: nunca amplia imagem pequena', () => {
+  assert.deepEqual(imageBox({ w: 300, h: 200 }, { w: 1600, h: 900 }), { w: 30, h: 20 });
+});
+
+test('imageBox: respeita o mínimo utilizável', () => {
+  const box = imageBox({ w: 8, h: 8 }, { w: 1600, h: 900 });
+  assert.deepEqual(box, { w: 6, h: 4 });
 });

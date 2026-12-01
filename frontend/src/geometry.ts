@@ -33,6 +33,27 @@ export function marqueeHits(items: { id: string; rect: Rect }[], area: Rect): st
   return items.filter((it) => touch(it.rect, area)).map((it) => it.id);
 }
 
+/** menor cartão de imagem que ainda dá para usar (unidades de grade) */
+export const MIN_IMAGE_BOX = { w: 6, h: 4 };
+
+/**
+ * Tamanho inicial de um cartão de imagem: o tamanho NATURAL da imagem em
+ * unidades de grade (1 unidade = 10 px), encolhido proporcionalmente só quando
+ * passa da área visível (`maxPx`). Nunca amplia. O usuário ajusta o resto na mão.
+ */
+export function imageBox(
+  natural: { w: number; h: number },
+  maxPx: { w: number; h: number },
+): { w: number; h: number } {
+  const nw = Math.max(1, Math.round(natural.w));
+  const nh = Math.max(1, Math.round(natural.h));
+  const scale = Math.min(1, Math.max(0.05, maxPx.w) / nw, Math.max(0.05, maxPx.h) / nh);
+  return {
+    w: Math.max(MIN_IMAGE_BOX.w, Math.round((nw * scale) / GU)),
+    h: Math.max(MIN_IMAGE_BOX.h, Math.round((nh * scale) / GU)),
+  };
+}
+
 const PAD = 1; // unidade de folga entre cartões
 
 // ---------- guias magnéticas (smart guides) ----------
