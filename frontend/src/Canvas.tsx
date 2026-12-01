@@ -1037,8 +1037,9 @@ export function Canvas({ tool, onToolChange, presenting = false, onCreate }: Pro
 
       {elements.length === 0 && (
         <div className="empty-hint">
-          <strong>Duplo clique</strong> cria um cartão · arraste para selecionar vários ·
-          <strong> espaço + arrastar</strong> move o quadro · <strong>Ctrl/Cmd + roda</strong> dá zoom
+          <strong>Botão direito</strong> no quadro cria qualquer coisa no ponto do clique ·
+          <strong> duplo clique</strong> cria um cartão · <strong>arraste</strong> seleciona vários ·
+          <strong> espaço + arrastar</strong> move o quadro
         </div>
       )}
       </div>

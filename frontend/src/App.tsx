@@ -308,20 +308,9 @@ export function App() {
           >
             ▶ apresentar
           </button>
-          <button className="btn ghost" onClick={() => addCard()} title="Novo cartão">+ cartão</button>
-          <button className="btn ghost" onClick={() => addTodo()} title="Nova lista de tarefas">+ tarefas</button>
-          <button className="btn ghost" onClick={() => addBoard()} title="Novo quadro aninhado">+ quadro</button>
-          <button className="btn ghost" onClick={() => addLink()} title="Novo link">+ link</button>
-          <button className="btn ghost" onClick={() => void addImage()} title="Nova imagem">+ imagem</button>
-          <button
-            className={`btn ghost${tool !== 'select' ? ' active' : ''}`}
-            onClick={() => setTool(tool === 'free' ? 'select' : 'free')}
-            title="Desenho livre (P) — atalhos: V R O A P, Esc volta a selecionar"
-          >
-            + desenho
+          <button className="btn ghost" onClick={() => void newBoard()} title="Novo quadro (outro quadro do app)">
+            novo quadro
           </button>
-          <button className="btn ghost" onClick={() => addCode()} title="Novo cartão de código">+ código</button>
-          <button className="btn ghost" onClick={() => void newBoard()} title="Novo quadro">+ pasta</button>
           <button className="btn ghost" onClick={() => void doImport()} title="Importar quadro (.json)">importar</button>
           <button className="btn ghost" onClick={() => void doExport()} title="Exportar quadro (.json)">exportar</button>
           <button
