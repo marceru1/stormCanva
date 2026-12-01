@@ -200,8 +200,8 @@ export function Canvas({ tool, onToolChange, presenting = false }: Props) {
       }
 
       if (it.mode === 'draw') {
-        const nx = roundHalf(p.x);
-        const ny = roundHalf(p.y);
+        const nx = roundHalf(p.x / GU);
+        const ny = roundHalf(p.y / GU);
         if (it.shape === 'free') {
           const next = appendSample(it.points, nx, ny);
           if (next === it.points) return;
@@ -458,9 +458,12 @@ export function Canvas({ tool, onToolChange, presenting = false }: Props) {
 
   /** começa um desenho no ponto do ponteiro (só com ferramenta ativa) */
   const startDraw = (e: React.PointerEvent, shape: DrawShape) => {
+    // `pointOf` devolve px de mundo, mas o desenho inteiro (pontos, envelope
+    // x/y/w/h e o DrawView, que multiplica por GU) trabalha em unidades de
+    // grade. Sem dividir por GU o traço cai a 10× da distância e sai da tela.
     const p = pointOf(e.clientX, e.clientY);
-    const x = roundHalf(p.x);
-    const y = roundHalf(p.y);
+    const x = roundHalf(p.x / GU);
+    const y = roundHalf(p.y / GU);
     // par duplicado no início: o preview já tem 4 números e o clique puro não cria nada
     const points = [x, y, x, y];
     interaction.current = { mode: 'draw', shape, points, stroke, strokeWidth };
