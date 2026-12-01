@@ -4,6 +4,7 @@ import { Presenter } from './Presenter.tsx';
 import { presentFrames, type Frame } from './present.ts';
 import * as store from './store.ts';
 import { backend, type BoardMeta } from './platform.ts';
+import type { Tool } from './draw.ts';
 import {
   createBoard,
   exportBoard,
@@ -21,6 +22,8 @@ export function App() {
   const [error, setError] = useState<string | null>(null);
   const [dataDir, setDataDir] = useState('');
   const [dialog, setDialog] = useState<{ kind: 'link' | 'image'; value: string } | null>(null);
+  // ferramenta de desenho vive aqui para a topbar e a barra flutuante compartilharem
+  const [tool, setTool] = useState<Tool>('select');
   // frames ficam congelados ao apresentar: mexer na seleção não muda a sequência
   const [presenting, setPresenting] = useState<Frame[] | null>(null);
 
@@ -278,6 +281,13 @@ export function App() {
           <button className="btn ghost" onClick={addBoard} title="Novo quadro aninhado">+ quadro</button>
           <button className="btn ghost" onClick={addLink} title="Novo link">+ link</button>
           <button className="btn ghost" onClick={() => void addImage()} title="Nova imagem">+ imagem</button>
+          <button
+            className={`btn ghost${tool !== 'select' ? ' active' : ''}`}
+            onClick={() => setTool(tool === 'free' ? 'select' : 'free')}
+            title="Desenho livre (P) — atalhos: V R O A P, Esc volta a selecionar"
+          >
+            + desenho
+          </button>
           <button className="btn ghost" onClick={addCode} title="Novo cartão de código">+ código</button>
           <button className="btn ghost" onClick={() => void newBoard()} title="Novo quadro">+ pasta</button>
           <button className="btn ghost" onClick={() => void doImport()} title="Importar quadro (.json)">importar</button>
@@ -304,7 +314,11 @@ export function App() {
         </div>
       </header>
 
-      {ready ? <Canvas presenting={presenting !== null} /> : <div className="booting">abrindo o quadro…</div>}
+      {ready ? (
+        <Canvas tool={tool} onToolChange={setTool} presenting={presenting !== null} />
+      ) : (
+        <div className="booting">abrindo o quadro…</div>
+      )}
 
       {dialog && (
         <div className="dialog-backdrop" onPointerDown={() => setDialog(null)}>

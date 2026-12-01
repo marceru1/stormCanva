@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from 'react';
-import type { Action, MnElement } from './protocol.ts';
+import type { Action, MnElement, MoveItem } from './protocol.ts';
 import {
   alignRects,
   distributeRects,
@@ -137,13 +137,17 @@ function applyTo(elements: Record<string, MnElement>, a: Action): Record<string,
     case 'element.resize': {
       const el = elements[a.payload.id];
       if (!el) return elements;
-      return { ...elements, [a.payload.id]: { ...el, w: a.payload.w, h: a.payload.h } };
+      const content = a.payload.content ? { ...el.content, ...a.payload.content } : el.content;
+      return { ...elements, [a.payload.id]: { ...el, w: a.payload.w, h: a.payload.h, content } };
     }
     case 'elements.move': {
       const next = { ...elements };
       for (const m of a.payload.moves) {
         const el = next[m.id];
-        if (el) next[m.id] = { ...el, x: m.x, y: m.y };
+        if (!el) continue;
+        next[m.id] = m.content
+          ? { ...el, x: m.x, y: m.y, content: { ...el.content, ...m.content } }
+          : { ...el, x: m.x, y: m.y };
       }
       return next;
     }
@@ -190,16 +194,28 @@ function inverseDraft(a: Action): Draft | null {
       return {
         type: 'element.resize',
         boardId: a.boardId,
-        payload: { id: el.id, w: el.w ?? 26, h: el.h ?? 8 },
+        payload: {
+          id: el.id,
+          w: el.w ?? 26,
+          h: el.h ?? 8,
+          // desenhos guardam os pontos no content: o undo precisa restaurá-los
+          ...(a.payload.content ? { content: el.content } : {}),
+        },
       };
     }
     case 'elements.move': {
       const moves = a.payload.moves
         .map((m) => {
           const el = els[m.id];
-          return el ? { id: m.id, x: el.x ?? 0, y: el.y ?? 0 } : null;
+          if (!el) return null;
+          return {
+            id: m.id,
+            x: el.x ?? 0,
+            y: el.y ?? 0,
+            ...(m.content ? { content: el.content } : {}),
+          };
         })
-        .filter(Boolean) as { id: string; x: number; y: number }[];
+        .filter(Boolean) as MoveItem[];
       return moves.length ? { type: 'elements.move', boardId: a.boardId, payload: { moves } } : null;
     }
     case 'element.delete': {
@@ -274,7 +290,7 @@ export function createElement(partial: Partial<MnElement> & { type: MnElement['t
   return el.id;
 }
 
-export function moveElements(moves: { id: string; x: number; y: number }[]) {
+export function moveElements(moves: MoveItem[]) {
   const boardId = state.boardId;
   if (!boardId) return;
   // trava é guarda de domínio, não só de UI: elemento travado nunca se move
@@ -286,11 +302,16 @@ export function moveElements(moves: { id: string; x: number; y: number }[]) {
   perform({ id: crypto.randomUUID(), boardId, type: 'elements.move', payload: { moves: allowed } });
 }
 
-export function resizeElement(id: string, w: number, h: number) {
+export function resizeElement(id: string, w: number, h: number, content?: Record<string, unknown>) {
   const boardId = state.boardId;
   const el = state.elements[id];
   if (!boardId || !el || isLocked(el)) return;
-  perform({ id: crypto.randomUUID(), boardId, type: 'element.resize', payload: { id, w, h } });
+  perform({
+    id: crypto.randomUUID(),
+    boardId,
+    type: 'element.resize',
+    payload: { id, w, h, ...(content ? { content } : {}) },
+  });
 }
 
 export function updateContent(id: string, content: Record<string, unknown>) {

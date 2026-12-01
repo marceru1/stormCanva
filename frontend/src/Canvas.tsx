@@ -4,15 +4,56 @@ import * as store from './store.ts';
 import { expandSelection, groupIdOf, isLocked } from './selection.ts';
 import { backend } from './platform.ts';
 import { ElementView } from './ElementView.tsx';
+import { DrawView, DrawSvg } from './DrawView.tsx';
+import { DrawToolbar } from './DrawToolbar.tsx';
 import { Minimap } from './Minimap.tsx';
+import {
+  STROKE_PRESETS,
+  appendSample,
+  boundsOfPoints,
+  clampStroke,
+  hasDrawableStroke,
+  readDrawContent,
+  roundHalf,
+  scalePoints,
+  translatePoints,
+  type DrawShape,
+  type Tool,
+} from './draw.ts';
 import { linkPreviewOf } from './preview.ts';
 
 type Interaction =
   | { mode: 'pan'; startX: number; startY: number; view: store.View }
   | { mode: 'drag'; start: { x: number; y: number }; primaryId: string; origins: Map<string, { x: number; y: number }> }
-  | { mode: 'resize'; id: string; originPx: { x: number; y: number } };
+  | { mode: 'resize'; id: string; originPx: { x: number; y: number } }
+  | { mode: 'draw'; shape: DrawShape; points: number[]; stroke: string; strokeWidth: number };
 
-export function Canvas({ presenting = false }: { presenting?: boolean }) {
+type Draft = { shape: DrawShape; points: number[]; stroke: string; strokeWidth: number };
+
+type Props = {
+  tool: Tool;
+  onToolChange: (tool: Tool) => void;
+  presenting?: boolean;
+};
+
+const PREF_STROKE = 'mesa.draw.stroke';
+const PREF_WIDTH = 'mesa.draw.width';
+
+function readPref(key: string): string | null {
+  try {
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+function writePref(key: string, value: string) {
+  try {
+    localStorage.setItem(key, value);
+  } catch {}
+}
+
+export function Canvas({ tool, onToolChange, presenting = false }: Props) {
   const s = store.useStore();
   const hostRef = useRef<HTMLDivElement>(null);
   const interaction = useRef<Interaction | null>(null);
@@ -30,6 +71,9 @@ export function Canvas({ presenting = false }: { presenting?: boolean }) {
   const [canvasSize, setCanvasSize] = useState({ w: 0, h: 0 });
   const [menu, setMenu] = useState<{ id: string; x: number; y: number } | null>(null);
   const [titleEdit, setTitleEdit] = useState<{ id: string; value: string } | null>(null);
+  const [draft, setDraft] = useState<Draft | null>(null);
+  const [stroke, setStroke] = useState<string>(() => readPref(PREF_STROKE) || STROKE_PRESETS[0]);
+  const [strokeWidth, setStrokeWidth] = useState<number>(() => clampStroke(Number(readPref(PREF_WIDTH)) || 2));
   const [notice, setNotice] = useState<string | null>(null);
   const noticeTimer = useRef(0);
 
@@ -152,6 +196,20 @@ export function Canvas({ presenting = false }: { presenting?: boolean }) {
         const h = Math.max(3, Math.round((p.y - it.originPx.y) / GU));
         resizeRef.current = { id: it.id, w, h };
         setResizeSize(resizeRef.current);
+        return;
+      }
+
+      if (it.mode === 'draw') {
+        const nx = roundHalf(p.x);
+        const ny = roundHalf(p.y);
+        if (it.shape === 'free') {
+          const next = appendSample(it.points, nx, ny);
+          if (next === it.points) return;
+          it.points = next;
+        } else {
+          it.points = [it.points[0], it.points[1], nx, ny];
+        }
+        setDraft({ shape: it.shape, points: it.points, stroke: it.stroke, strokeWidth: it.strokeWidth });
       }
     };
 
@@ -194,7 +252,23 @@ export function Canvas({ presenting = false }: { presenting?: boolean }) {
           for (const p of pushes) merged.set(p.id, { x: p.x, y: p.y });
           for (const [id, p] of Object.entries(dragged)) merged.set(id, p);
 
-          store.moveElements([...merged.entries()].map(([id, p]) => ({ id, ...p })));
+          // desenhos guardam pontos absolutos: eles andam junto com x/y na MESMA ação
+          store.moveElements(
+            [...merged.entries()].map(([id, p]) => {
+              const el = state.elements[id];
+              if (el?.type === 'draw') {
+                const c = readDrawContent(el.content);
+                return {
+                  id,
+                  ...p,
+                  content: {
+                    points: translatePoints(c.points, p.x - (el.x ?? 0), p.y - (el.y ?? 0)),
+                  },
+                };
+              }
+              return { id, ...p };
+            }),
+          );
         }
 
         dragPosRef.current = {};
@@ -203,9 +277,47 @@ export function Canvas({ presenting = false }: { presenting?: boolean }) {
       }
 
       if (it.mode === 'resize' && resizeRef.current) {
-        store.resizeElement(resizeRef.current.id, resizeRef.current.w, resizeRef.current.h);
+        const { id, w, h } = resizeRef.current;
+        const el = store.getState().elements[id];
+        if (el?.type === 'draw') {
+          const c = readDrawContent(el.content);
+          const from = {
+            x: el.x ?? 0,
+            y: el.y ?? 0,
+            w: Math.max(1, el.w ?? 1),
+            h: Math.max(1, el.h ?? 1),
+          };
+          // redimensionar também reescreve os pontos, na mesma ação de undo
+          store.resizeElement(id, w, h, {
+            points: scalePoints(c.points, from, { x: from.x, y: from.y, w, h }),
+          });
+        } else {
+          store.resizeElement(id, w, h);
+        }
         resizeRef.current = null;
         setResizeSize(null);
+      }
+
+      if (it.mode === 'draw') {
+        if (hasDrawableStroke(it.points)) {
+          const box = boundsOfPoints(it.points);
+          const id = store.createElement({
+            type: 'draw',
+            x: box.x,
+            y: box.y,
+            w: box.w,
+            h: box.h,
+            content: {
+              shape: it.shape,
+              points: it.points,
+              stroke: it.stroke,
+              fill: 'none',
+              strokeWidth: it.strokeWidth,
+            },
+          });
+          if (id) store.setSelection([id]);
+        }
+        setDraft(null);
       }
     };
 
@@ -299,6 +411,9 @@ export function Canvas({ presenting = false }: { presenting?: boolean }) {
         target?.isContentEditable === true;
 
       if (e.key === 'Escape') {
+        if (interaction.current?.mode === 'draw') interaction.current = null;
+        setDraft(null);
+        onToolChange('select');
         store.setEditing(null);
         store.setSelection([]);
         return;
@@ -314,6 +429,22 @@ export function Canvas({ presenting = false }: { presenting?: boolean }) {
         return;
       }
 
+      if (!typing && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        const shortcuts: Record<string, Tool> = {
+          v: 'select',
+          r: 'rect',
+          o: 'ellipse',
+          a: 'arrow',
+          p: 'free',
+        };
+        const next = shortcuts[e.key.toLowerCase()];
+        if (next) {
+          e.preventDefault();
+          onToolChange(next);
+          return;
+        }
+      }
+
       if (!typing && (e.key === 'Delete' || e.key === 'Backspace') && state.selection.length) {
         e.preventDefault();
         store.deleteElements(state.selection);
@@ -321,14 +452,32 @@ export function Canvas({ presenting = false }: { presenting?: boolean }) {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, []);
+  }, [onToolChange]);
 
   // ---- handlers ----
+
+  /** começa um desenho no ponto do ponteiro (só com ferramenta ativa) */
+  const startDraw = (e: React.PointerEvent, shape: DrawShape) => {
+    const p = pointOf(e.clientX, e.clientY);
+    const x = roundHalf(p.x);
+    const y = roundHalf(p.y);
+    // par duplicado no início: o preview já tem 4 números e o clique puro não cria nada
+    const points = [x, y, x, y];
+    interaction.current = { mode: 'draw', shape, points, stroke, strokeWidth };
+    setDraft({ shape, points, stroke, strokeWidth });
+    store.setSelection([]);
+    store.setEditing(null);
+  };
 
   const onBackgroundDown = (e: React.PointerEvent) => {
     if (presentingRef.current) return;
     const target = e.target as HTMLElement;
     if (target.closest('.el')) return;
+    if (tool !== 'select') {
+      e.preventDefault();
+      startDraw(e, tool);
+      return;
+    }
     if (!e.shiftKey) store.setSelection([]);
     store.setEditing(null);
     interaction.current = {
@@ -340,6 +489,7 @@ export function Canvas({ presenting = false }: { presenting?: boolean }) {
   };
 
   const onBackgroundDoubleClick = (e: React.MouseEvent) => {
+    if (tool !== 'select') return;
     if (presentingRef.current) return;
     const target = e.target as HTMLElement;
     if (target.closest('.el')) return;
@@ -360,6 +510,12 @@ export function Canvas({ presenting = false }: { presenting?: boolean }) {
   const onElementDown = (e: React.PointerEvent, id: string) => {
     e.stopPropagation();
     if (presentingRef.current) return;
+    // ferramenta de desenho ativa: o arrasto desenha por cima do que estiver embaixo
+    if (tool !== 'select') {
+      e.preventDefault();
+      startDraw(e, tool);
+      return;
+    }
     const state = store.getState();
     if (state.editing === id) return;
 
@@ -457,7 +613,11 @@ export function Canvas({ presenting = false }: { presenting?: boolean }) {
 
   const duplicate = (el: (typeof s.elements)[string]) => {
     // a cópia nasce solta: herdar o groupId a colocaria no grupo sem querer
-    const content = { ...el.content };
+    // (para desenhos, os pontos absolutos também andam junto com x/y)
+    const content: Record<string, unknown> =
+      el.type === 'draw'
+        ? { ...el.content, points: translatePoints(readDrawContent(el.content).points, 2, 2) }
+        : { ...el.content };
     delete content.groupId;
     store.createElement({
       type: el.type,
@@ -547,6 +707,12 @@ export function Canvas({ presenting = false }: { presenting?: boolean }) {
   };
 
   const elements = useMemo(() => Object.values(s.elements), [s.elements]);
+  // desenhos por cima de tudo: dá para anotar sobre imagens
+  const ordered = useMemo(
+    () => [...elements.filter((el) => el.type !== 'draw'), ...elements.filter((el) => el.type === 'draw')],
+    [elements],
+  );
+  const draftBox = draft ? boundsOfPoints(draft.points) : null;
 
   // grupos com pelo menos um membro selecionado: todos os membros ganham o contorno
   const activeGroups = useMemo(() => {
@@ -563,7 +729,7 @@ export function Canvas({ presenting = false }: { presenting?: boolean }) {
     <div className="canvas-wrap">
       <div
         ref={hostRef}
-        className="canvas"
+        className={`canvas${tool !== 'select' ? ' is-drawing' : ''}`}
         style={{
           backgroundSize: `${GU * 4 * s.view.zoom}px ${GU * 4 * s.view.zoom}px`,
           backgroundPosition: `${s.view.x}px ${s.view.y}px`,
@@ -590,50 +756,94 @@ export function Canvas({ presenting = false }: { presenting?: boolean }) {
           transformOrigin: '0 0',
         }}
       >
-        {elements.map((el) => (
-          <ElementView
-            key={el.id}
-            el={el}
-            pos={dragPos[el.id] ?? { x: el.x ?? 0, y: el.y ?? 0 }}
-            size={resizeSize?.id === el.id ? { w: resizeSize.w, h: resizeSize.h } : undefined}
-            selected={s.selection.includes(el.id)}
-            editing={s.editing === el.id}
-            inGroup={activeGroups.has(groupIdOf(el) ?? '')}
-            onPointerDown={(e) => onElementDown(e, el.id)}
-            onContextMenu={(e) => openMenu(e, el.id)}
-            mediaBase={s.mediaBase}
-            onDoubleClick={() => {
-              if (el.type === 'link' && backend && el.content.url) {
-                void backend.openExternal(String(el.content.url));
-                return;
-              }
-              // trava bloqueia edição de texto/legenda (o link acima ainda abre)
-              if (isLocked(el)) {
-                store.setSelection(expandSelection(store.getState().elements, [el.id]));
-                return;
-              }
-              if (el.type === 'image') {
+        {ordered.map((el) =>
+          el.type === 'draw' ? (
+            <DrawView
+              key={el.id}
+              el={el}
+              pos={dragPos[el.id] ?? { x: el.x ?? 0, y: el.y ?? 0 }}
+              size={resizeSize?.id === el.id ? { w: resizeSize.w, h: resizeSize.h } : undefined}
+              selected={s.selection.includes(el.id)}
+              onPointerDown={(e) => onElementDown(e, el.id)}
+              onContextMenu={(e) => openMenu(e, el.id)}
+              onResizeStart={(e) => onResizeStart(e, el.id)}
+            />
+          ) : (
+            <ElementView
+              key={el.id}
+              el={el}
+              pos={dragPos[el.id] ?? { x: el.x ?? 0, y: el.y ?? 0 }}
+              size={resizeSize?.id === el.id ? { w: resizeSize.w, h: resizeSize.h } : undefined}
+              selected={s.selection.includes(el.id)}
+              editing={s.editing === el.id}
+              inGroup={activeGroups.has(groupIdOf(el) ?? '')}
+              onPointerDown={(e) => onElementDown(e, el.id)}
+              onContextMenu={(e) => openMenu(e, el.id)}
+              mediaBase={s.mediaBase}
+              onDoubleClick={() => {
+                if (tool !== 'select') return;
+                if (el.type === 'link' && backend && el.content.url) {
+                  void backend.openExternal(String(el.content.url));
+                  return;
+                }
+                // trava bloqueia edição de texto/legenda (o link acima ainda abre)
+                if (isLocked(el)) {
+                  store.setSelection(expandSelection(store.getState().elements, [el.id]));
+                  return;
+                }
+                if (el.type === 'image') {
+                  store.setSelection([el.id]);
+                  setTitleEdit({ id: el.id, value: String(el.content.title ?? '') });
+                  return;
+                }
                 store.setSelection([el.id]);
-                setTitleEdit({ id: el.id, value: String(el.content.title ?? '') });
-                return;
-              }
-              store.setSelection([el.id]);
-              store.setEditing(el.id);
+                store.setEditing(el.id);
+              }}
+              onResizeStart={(e) => onResizeStart(e, el.id)}
+              onCommitText={(text) => commitText(el.id, text)}
+              onUpdateContent={(content) => {
+                // um flush de desmonte pode chegar depois de troca de quadro/remoção
+                if (store.getState().elements[el.id]) store.updateContent(el.id, content);
+              }}
+              onConsumeEditing={() => {
+                if (store.getState().editing !== null) store.setEditing(null);
+              }}
+              onCommitCode={(code) => commitCode(el.id, code)}
+              onCommitLanguage={(language) => commitLanguage(el.id, language)}
+              onExitEditing={() => store.setEditing(null)}
+            />
+          ),
+        )}
+
+        {draft && draftBox && (
+          <div
+            className="draw-draft"
+            style={{
+              left: draftBox.x * GU,
+              top: draftBox.y * GU,
+              width: draftBox.w * GU,
+              height: draftBox.h * GU,
             }}
-            onResizeStart={(e) => onResizeStart(e, el.id)}
-            onCommitText={(text) => commitText(el.id, text)}
-            onUpdateContent={(content) => {
-              // um flush de desmonte pode chegar depois de troca de quadro/remoção
-              if (store.getState().elements[el.id]) store.updateContent(el.id, content);
-            }}
-            onConsumeEditing={() => {
-              if (store.getState().editing !== null) store.setEditing(null);
-            }}
-            onCommitCode={(code) => commitCode(el.id, code)}
-            onCommitLanguage={(language) => commitLanguage(el.id, language)}
-            onExitEditing={() => store.setEditing(null)}
-          />
-        ))}
+          >
+            <svg
+              width={draftBox.w * GU}
+              height={draftBox.h * GU}
+              viewBox={`0 0 ${draftBox.w * GU} ${draftBox.h * GU}`}
+              style={{ display: 'block', overflow: 'visible', pointerEvents: 'none' }}
+              aria-hidden="true"
+            >
+              <DrawSvg
+                shape={draft.shape}
+                points={draft.points}
+                source={draftBox}
+                view={draftBox}
+                stroke={draft.stroke}
+                strokeWidth={draft.strokeWidth}
+                markerId="arrow-draft"
+              />
+            </svg>
+          </div>
+        )}
 
         {guides.map((g, i) => {
           // a espessura é dividida pelo zoom para a guia ficar com 1 px de tela
@@ -673,6 +883,22 @@ export function Canvas({ presenting = false }: { presenting?: boolean }) {
           <button onClick={fit} title="enquadrar">⤢</button>
         </div>
       </div>
+
+      <DrawToolbar
+        tool={tool}
+        onTool={onToolChange}
+        stroke={stroke}
+        onStroke={(color) => {
+          setStroke(color);
+          writePref(PREF_STROKE, color);
+        }}
+        width={strokeWidth}
+        onWidth={(w) => {
+          const next = clampStroke(w);
+          setStrokeWidth(next);
+          writePref(PREF_WIDTH, String(next));
+        }}
+      />
 
       {notice && (
         <div className="toast" role="status">
