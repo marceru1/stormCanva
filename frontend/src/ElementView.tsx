@@ -1,6 +1,7 @@
 import { useEffect, useRef, type PointerEvent as ReactPointerEvent } from 'react';
 import type { MnElement } from './protocol.ts';
 import { GU } from './geometry.ts';
+import { isLocked } from './selection.ts';
 
 type Props = {
   el: MnElement;
@@ -8,6 +9,8 @@ type Props = {
   size?: { w: number; h: number };
   selected: boolean;
   editing: boolean;
+  /** membro de um grupo com algum membro selecionado: contorno tracejado */
+  inGroup?: boolean;
   onPointerDown: (e: ReactPointerEvent) => void;
   onContextMenu: (e: React.MouseEvent) => void;
   mediaBase?: string;
@@ -24,6 +27,7 @@ export function ElementView({
   size,
   selected,
   editing,
+  inGroup = false,
   onPointerDown,
   onContextMenu,
   mediaBase,
@@ -96,6 +100,7 @@ export function ElementView({
 
   const w = size?.w ?? el.w ?? 26;
   const h = size?.h ?? el.h;
+  const locked = isLocked(el);
 
   const style = {
     left: pos.x * GU,
@@ -105,7 +110,7 @@ export function ElementView({
   } as const;
 
   const common = {
-    className: `el el-${el.type}${selected ? ' is-selected' : ''}`,
+    className: `el el-${el.type}${selected ? ' is-selected' : ''}${locked ? ' is-locked' : ''}${inGroup ? ' in-group' : ''}`,
     style,
     onPointerDown,
     onContextMenu,
@@ -118,7 +123,7 @@ export function ElementView({
         <div
           ref={editableRef}
           className="el-body"
-          contentEditable={editing}
+          contentEditable={editing && !locked}
           suppressContentEditableWarning
           spellCheck={false}
           onInput={(e) => {
@@ -170,7 +175,13 @@ export function ElementView({
         </div>
       )}
 
-      {selected && <div className="resize-handle" onPointerDown={onResizeStart} />}
+      {locked && (
+        <span className="el-lock" aria-hidden="true" title="Travado">
+          🔒
+        </span>
+      )}
+
+      {selected && !locked && <div className="resize-handle" onPointerDown={onResizeStart} />}
     </div>
   );
 }
