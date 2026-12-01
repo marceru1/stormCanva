@@ -88,6 +88,23 @@ func TestAddMediaAcceptsDataURI(t *testing.T) {
 	}
 }
 
+func TestMediaServerAllowsCorsForExport(t *testing.T) {
+	a := newTestApp(t)
+	url, err := a.AddMedia("foto.png", base64.StdEncoding.EncodeToString([]byte("png")))
+	if err != nil {
+		t.Fatalf("AddMedia: %v", err)
+	}
+	res, err := http.Get(a.mediaBase + strings.TrimPrefix(url, "media/"))
+	if err != nil {
+		t.Fatalf("GET %s: %v", url, err)
+	}
+	defer res.Body.Close()
+	// o rasterizador do export lê as imagens via fetch e embute como data URL
+	if got := res.Header.Get("Access-Control-Allow-Origin"); got != "*" {
+		t.Fatalf("Access-Control-Allow-Origin = %q, esperava *", got)
+	}
+}
+
 func TestMediaServerDoesNotEscapeDir(t *testing.T) {
 	a := newTestApp(t)
 	base := strings.TrimSuffix(a.mediaBase, "/media/")
