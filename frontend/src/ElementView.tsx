@@ -4,6 +4,7 @@ import { GU } from './geometry.ts';
 import { isLocked } from './selection.ts';
 import { TodoView } from './TodoView.tsx';
 import { CodeView } from './CodeView.tsx';
+import { MarkdownView } from './MarkdownView.tsx';
 import {
   linkPreviewOf,
   previewFaviconSrc,
@@ -54,7 +55,7 @@ export function ElementView({
   onCommitLanguage,
   onExitEditing,
 }: Props) {
-  const editableRef = useRef<HTMLDivElement>(null);
+  const editableRef = useRef<HTMLDivElement | null>(null);
   // texto corrente do contentEditable, alimentado por onInput: é a fonte da verdade
   // para comitar mesmo quando o blur do browser nunca dispara.
   const draftRef = useRef('');
@@ -141,17 +142,23 @@ export function ElementView({
 
   // preview só existe em link e depois que o usuário pediu a busca
   const preview = el.type === 'link' ? linkPreviewOf(el.content) : null;
+  const text = textOf(el);
   const previewImage = preview ? previewImageSrc(preview, mediaBase) : '';
   const previewFavicon = preview ? previewFaviconSrc(preview, mediaBase) : '';
   const previewSite = preview ? previewHost(preview, String(el.content.url ?? '')) : '';
 
   return (
     <div {...common} data-id={el.id}>
-      {el.type === 'card' && (
+      {el.type === 'card' && editing && (
         <div
-          ref={editableRef}
+          ref={(node) => {
+            editableRef.current = node;
+            // este nó nasce do zero a cada edição; o efeito de sincronia só roda
+            // quando o conteúdo muda, então o texto entra aqui
+            if (node && node.textContent !== textOf(el)) node.textContent = textOf(el);
+          }}
           className="el-body"
-          contentEditable={editing && !locked}
+          contentEditable={!locked}
           suppressContentEditableWarning
           spellCheck={false}
           onInput={(e) => {
@@ -169,6 +176,12 @@ export function ElementView({
           }}
           data-placeholder="Escreva algo…"
         />
+      )}
+
+      {el.type === 'card' && !editing && (
+        <div className="el-body">
+          {text ? <MarkdownView text={text} /> : <span className="md-placeholder">Escreva algo…</span>}
+        </div>
       )}
 
       {el.type === 'board' && (
