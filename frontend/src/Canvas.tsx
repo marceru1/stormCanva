@@ -606,7 +606,7 @@ export function Canvas({ tool, onToolChange, presenting = false, onCreate }: Pro
       return;
     }
     store.setEditing(null);
-    if (!wantsPan && !e.shiftKey) store.setSelection([]);
+    if (!wantsPan && !e.shiftKey && !e.ctrlKey && !e.metaKey) store.setSelection([]);
 
     if (wantsPan) {
       interaction.current = {
@@ -625,7 +625,7 @@ export function Canvas({ tool, onToolChange, presenting = false, onCreate }: Pro
     interaction.current = {
       mode: 'marquee',
       startClient: { x: e.clientX, y: e.clientY },
-      additive: e.shiftKey,
+      additive: e.shiftKey || e.ctrlKey || e.metaKey,
     };
   };
 
@@ -664,17 +664,35 @@ export function Canvas({ tool, onToolChange, presenting = false, onCreate }: Pro
     // sair da edição de outro cartão comita o texto (o ElementView observa editing)
     if (state.editing !== null) store.setEditing(null);
 
-    // clicar (ou shift-clicar) num membro puxa o grupo inteiro
-    const base = e.shiftKey
-      ? state.selection.includes(id)
-        ? state.selection
-        : [...state.selection, id]
-      : state.selection.includes(id)
-        ? state.selection
-        : [id];
-    const selection = expandSelection(state.elements, base);
-    store.setSelection(selection);
+    // Ctrl/Cmd+clique alterna o elemento (e o grupo dele) na seleção;
+    // Shift+clique soma; clique puro seleciona só ele
+    const toggling = e.ctrlKey || e.metaKey;
+    let removed = false;
 
+    if (toggling) {
+      const group = expandSelection(state.elements, [id]);
+      const allIn = group.every((gid) => state.selection.includes(gid));
+      if (allIn) {
+        store.setSelection(state.selection.filter((sid) => !group.includes(sid)));
+        removed = true;
+      } else {
+        store.setSelection([...new Set([...state.selection, ...group])]);
+      }
+    } else {
+      const base = e.shiftKey
+        ? state.selection.includes(id)
+          ? state.selection
+          : [...state.selection, id]
+        : state.selection.includes(id)
+          ? state.selection
+          : [id];
+      store.setSelection(expandSelection(state.elements, base));
+    }
+
+    // desmarcar não inicia arrasto
+    if (removed) return;
+
+    const selection = store.getState().selection;
     const p = pointOf(e.clientX, e.clientY);
     // travado fica de fora do arrasto; a seleção mista move só o que está solto
     const origins = new Map<string, { x: number; y: number }>();

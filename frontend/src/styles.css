@@ -930,8 +930,9 @@ body {
 
 .marquee {
   position: absolute;
-  border: 1px solid var(--brand);
-  background: var(--brand-soft);
+  border: 1px dashed var(--brand);
+  /* quase transparente: o conteúdo dentro do laço continua visível */
+  background: rgba(244, 81, 28, 0.05);
   border-radius: 2px;
   pointer-events: none;
   z-index: 5;
