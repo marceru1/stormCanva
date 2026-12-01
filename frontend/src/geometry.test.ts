@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import {
   pushOut,
   overlaps,
+  marqueeHits,
   snapRects,
   alignRects,
   distributeRects,
@@ -202,4 +203,36 @@ test('layoutColumn empilha na ordem visual com vão fixo', () => {
   assert.deepEqual(out[1], { x: 0, y: 0 });
   assert.deepEqual(out[2], { x: 0, y: 6 });
   assert.deepEqual(out[0], { x: 0, y: 12 });
+});
+
+// ---------- retângulo elástico de seleção ----------
+
+const items = [
+  { id: 'a', rect: rect(0, 0, 10, 10) },
+  { id: 'b', rect: rect(40, 0, 10, 10) },
+  { id: 'c', rect: rect(0, 40, 10, 10) },
+];
+
+test('marquee: pega quem está inteiro dentro', () => {
+  assert.deepEqual(marqueeHits(items, rect(-1, -1, 12, 12)), ['a']);
+});
+
+test('marquee: pega quem só encosta na borda', () => {
+  assert.deepEqual(marqueeHits(items, rect(10, 5, 2, 2)), ['a']);
+});
+
+test('marquee: pega vários de uma vez, inclusive cruzando no meio', () => {
+  assert.deepEqual(marqueeHits(items, rect(5, 5, 40, 5)), ['a', 'b']);
+});
+
+test('marquee: área fora de todos não pega ninguém', () => {
+  assert.deepEqual(marqueeHits(items, rect(100, 100, 10, 10)), []);
+});
+
+test('marquee: clique sem arrasto (área 0x0) não seleciona', () => {
+  assert.deepEqual(marqueeHits(items, rect(5, 5, 0, 0)), []);
+});
+
+test('marquee: área de altura 0 mas com largura ainda pega (arrasto na horizontal)', () => {
+  assert.deepEqual(marqueeHits(items, rect(-1, 4, 60, 0)), ['a', 'b']);
 });

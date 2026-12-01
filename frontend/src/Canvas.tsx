@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { GU, clamp, pushOut, screenToWorld, snapRects, snapToGrid, type Guide } from './geometry.ts';
+import { GU, clamp, marqueeHits, pushOut, screenToWorld, snapRects, snapToGrid, type Guide } from './geometry.ts';
 import * as store from './store.ts';
 import { expandSelection, groupIdOf, isLocked } from './selection.ts';
 import { backend } from './platform.ts';
@@ -26,7 +26,8 @@ type Interaction =
   | { mode: 'pan'; startX: number; startY: number; view: store.View }
   | { mode: 'drag'; start: { x: number; y: number }; primaryId: string; origins: Map<string, { x: number; y: number }> }
   | { mode: 'resize'; id: string; originPx: { x: number; y: number } }
-  | { mode: 'draw'; shape: DrawShape; points: number[]; stroke: string; strokeWidth: number };
+  | { mode: 'draw'; shape: DrawShape; points: number[]; stroke: string; strokeWidth: number }
+  | { mode: 'marquee'; startClient: { x: number; y: number }; additive: boolean };
 
 type Draft = { shape: DrawShape; points: number[]; stroke: string; strokeWidth: number };
 
@@ -86,6 +87,11 @@ export function Canvas({ tool, onToolChange, presenting = false, onCreate }: Pro
   const [menu, setMenu] = useState<{ id: string; x: number; y: number } | null>(null);
   // botão direito no fundo: criar algo exatamente no ponto do clique
   const [addMenu, setAddMenu] = useState<{ x: number; y: number; at: { x: number; y: number } } | null>(null);
+  // retângulo elástico de seleção (arrasto no fundo com a ferramenta de seleção)
+  const [marquee, setMarquee] = useState<{ x: number; y: number; w: number; h: number } | null>(null);
+  const marqueePx = useRef<{ x1: number; y1: number; x2: number; y2: number } | null>(null);
+  // espaço segurado = arrastar move a tela (o arrasto normal virou seleção)
+  const spaceRef = useRef(false);
   const [titleEdit, setTitleEdit] = useState<{ id: string; value: string } | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [stroke, setStroke] = useState<string>(() => readPref(PREF_STROKE) || STROKE_PRESETS[0]);
@@ -110,6 +116,32 @@ export function Canvas({ tool, onToolChange, presenting = false, onCreate }: Pro
     const host = hostRef.current!;
     return screenToWorld(clientX, clientY, host.getBoundingClientRect(), store.getState().view);
   };
+
+  // ---- espaço = mover a tela (o arrasto com o botão esquerdo passou a selecionar) ----
+  useEffect(() => {
+    const isTyping = (t: EventTarget | null) => {
+      const el = t instanceof Element ? t : null;
+      return Boolean(el?.closest('input, textarea, select, [contenteditable="true"]'));
+    };
+    const down = (e: KeyboardEvent) => {
+      if (e.code !== 'Space' || isTyping(e.target)) return;
+      spaceRef.current = true;
+      document.body.classList.add('is-space-pan');
+      e.preventDefault();
+    };
+    const up = (e: KeyboardEvent) => {
+      if (e.code !== 'Space') return;
+      spaceRef.current = false;
+      document.body.classList.remove('is-space-pan');
+    };
+    window.addEventListener('keydown', down);
+    window.addEventListener('keyup', up);
+    return () => {
+      window.removeEventListener('keydown', down);
+      window.removeEventListener('keyup', up);
+      document.body.classList.remove('is-space-pan');
+    };
+  }, []);
 
   // ---- zoom / pan pela roda ----
   useEffect(() => {
@@ -150,6 +182,22 @@ export function Canvas({ tool, onToolChange, presenting = false, onCreate }: Pro
           ...it.view,
           x: it.view.x - (e.clientX - it.startX),
           y: it.view.y - (e.clientY - it.startY),
+        });
+        return;
+      }
+
+      if (it.mode === 'marquee') {
+        const r = host.getBoundingClientRect();
+        const x1 = it.startClient.x;
+        const y1 = it.startClient.y;
+        const x2 = e.clientX;
+        const y2 = e.clientY;
+        marqueePx.current = { x1, y1, x2, y2 };
+        setMarquee({
+          x: Math.min(x1, x2) - r.left,
+          y: Math.min(y1, y2) - r.top,
+          w: Math.abs(x2 - x1),
+          h: Math.abs(y2 - y1),
         });
         return;
       }
@@ -233,6 +281,31 @@ export function Canvas({ tool, onToolChange, presenting = false, onCreate }: Pro
       const it = interaction.current;
       if (!it) return;
       interaction.current = null;
+
+      if (it.mode === 'marquee') {
+        const box = marqueePx.current;
+        marqueePx.current = null;
+        setMarquee(null);
+        const host = hostRef.current;
+        if (!box || !host) return;
+        const area = {
+          x: Math.min(box.x1, box.x2),
+          y: Math.min(box.y1, box.y2),
+          w: Math.abs(box.x2 - box.x1),
+          h: Math.abs(box.y2 - box.y1),
+        };
+        // mede os elementos na tela: cobre altura automática, zoom e desenhos
+        const rects = [...host.querySelectorAll<HTMLElement>('.el[data-id]')].map((node) => {
+          const b = node.getBoundingClientRect();
+          return { id: node.dataset.id ?? '', rect: { x: b.left, y: b.top, w: b.width, h: b.height } };
+        });
+        const hits = marqueeHits(rects, area);
+        const state = store.getState();
+        const ids = hits.length ? expandSelection(state.elements, hits) : [];
+        const next = it.additive ? [...new Set([...state.selection, ...ids])] : ids;
+        store.setSelection(next);
+        return;
+      }
 
       if (it.mode === 'drag') {
         const dragged = dragPosRef.current;
@@ -523,21 +596,36 @@ export function Canvas({ tool, onToolChange, presenting = false, onCreate }: Pro
 
   const onBackgroundDown = (e: React.PointerEvent) => {
     if (presentingRef.current) return;
-    if (e.button !== 0) return; // botão direito/meio: não arrasta nem desenha
+    if (e.button !== 0 && e.button !== 1) return; // direito: só abre o menu de adicionar
     const target = e.target as HTMLElement;
     if (target.closest('.el')) return;
-    if (tool !== 'select') {
+    const wantsPan = e.button === 1 || spaceRef.current;
+    if (!wantsPan && tool !== 'select') {
       e.preventDefault();
       startDraw(e, tool);
       return;
     }
-    if (!e.shiftKey) store.setSelection([]);
     store.setEditing(null);
+    if (!wantsPan && !e.shiftKey) store.setSelection([]);
+
+    if (wantsPan) {
+      interaction.current = {
+        mode: 'pan',
+        startX: e.clientX,
+        startY: e.clientY,
+        view: store.getState().view,
+      };
+      return;
+    }
+
+    // arrasto no fundo com a ferramenta de seleção = retângulo elástico
+    e.preventDefault();
+    marqueePx.current = { x1: e.clientX, y1: e.clientY, x2: e.clientX, y2: e.clientY };
+    setMarquee({ x: 0, y: 0, w: 0, h: 0 });
     interaction.current = {
-      mode: 'pan',
-      startX: e.clientX,
-      startY: e.clientY,
-      view: store.getState().view,
+      mode: 'marquee',
+      startClient: { x: e.clientX, y: e.clientY },
+      additive: e.shiftKey,
     };
   };
 
@@ -921,10 +1009,18 @@ export function Canvas({ tool, onToolChange, presenting = false, onCreate }: Pro
         })}
       </div>
 
+      {/* fora do .world: o retângulo é desenhado em px de tela, sem pan/zoom */}
+      {marquee && (
+        <div
+          className="marquee"
+          style={{ left: marquee.x, top: marquee.y, width: marquee.w, height: marquee.h }}
+        />
+      )}
+
       {elements.length === 0 && (
         <div className="empty-hint">
-          <strong>Duplo clique</strong> cria um cartão · arraste com o botão esquerdo para mover o quadro ·
-          <strong> Ctrl/Cmd + roda</strong> dá zoom
+          <strong>Duplo clique</strong> cria um cartão · arraste para selecionar vários ·
+          <strong> espaço + arrastar</strong> move o quadro · <strong>Ctrl/Cmd + roda</strong> dá zoom
         </div>
       )}
       </div>

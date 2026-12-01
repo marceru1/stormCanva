@@ -925,3 +925,19 @@ body {
   box-shadow: 0 10px 30px rgba(31, 36, 48, 0.25);
   pointer-events: none;
 }
+
+/* ---------- seleção por retângulo (arrasto no fundo) ---------- */
+
+.marquee {
+  position: absolute;
+  border: 1px solid var(--brand);
+  background: var(--brand-soft);
+  border-radius: 2px;
+  pointer-events: none;
+  z-index: 5;
+}
+
+/* espaço segurado: arrastar move a tela */
+body.is-space-pan .canvas,
+body.is-space-pan .canvas:active { cursor: grab; }
+body.is-space-pan .el { cursor: grab; }

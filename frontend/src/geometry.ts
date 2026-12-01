@@ -20,6 +20,19 @@ export function screenToWorld(clientX: number, clientY: number, rect: DOMRect, v
 export const overlaps = (a: Rect, b: Rect) =>
   a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
 
+/**
+ * Ids pegos por uma área de seleção (retângulo elástico): basta encostar, não
+ * precisa conter o elemento. Área degenerada (clique puro) não seleciona nada.
+ * Elementos travados podem ser selecionados — a trava barra mover/apagar, não
+ * selecionar.
+ */
+export function marqueeHits(items: { id: string; rect: Rect }[], area: Rect): string[] {
+  if (area.w <= 0 && area.h <= 0) return [];
+  const touch = (a: Rect, b: Rect) =>
+    a.x <= b.x + b.w && a.x + a.w >= b.x && a.y <= b.y + b.h && a.y + a.h >= b.y;
+  return items.filter((it) => touch(it.rect, area)).map((it) => it.id);
+}
+
 const PAD = 1; // unidade de folga entre cartões
 
 // ---------- guias magnéticas (smart guides) ----------
