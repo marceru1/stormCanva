@@ -1,4 +1,7 @@
 import type { MnElement } from './protocol.ts';
+import type { LinkPreview } from './preview.ts';
+
+export type { LinkPreview } from './preview.ts';
 
 export type BoardMeta = { id: string; title: string; seq: number; updatedAt: string; elements?: number };
 export type BoardDoc = {
@@ -27,6 +30,7 @@ export type DesktopBackend = {
   dataDir(): Promise<string>;
   revealDataDir(): Promise<unknown>;
   openExternal(url: string): Promise<unknown>;
+  fetchLinkPreview(url: string): Promise<LinkPreview>;
   onNewBoard?: (cb: () => void) => () => void;
   onImport?: (cb: () => void) => () => void;
   onExport?: (cb: () => void) => () => void;
@@ -63,6 +67,7 @@ export const backend: DesktopBackend | undefined = wailsApp
       dataDir: () => wailsApp.DataDir(),
       revealDataDir: () => wailsApp.RevealDataDir(),
       openExternal: (url) => wailsApp.OpenExternal(url),
+      fetchLinkPreview: (url) => wailsApp.FetchLinkPreview(url),
     }
   : undefined;
 

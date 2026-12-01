@@ -1,5 +1,17 @@
 import { useSyncExternalStore } from 'react';
 import type { Action, MnElement, MoveItem } from './protocol.ts';
+import {
+  alignRects,
+  distributeRects,
+  layoutColumn,
+  layoutGrid,
+  type AlignMode,
+  type Placed,
+  type Rect,
+} from './geometry.ts';
+import { groupIdOf, isLocked } from './selection.ts';
+
+export { expandSelection, groupIdOf, groupMemberCount, isLocked } from './selection.ts';
 
 export type View = { x: number; y: number; zoom: number };
 export type Status = 'online' | 'offline';
@@ -114,6 +126,14 @@ function applyTo(elements: Record<string, MnElement>, a: Action): Record<string,
       if (!el) return elements;
       return { ...elements, [a.payload.id]: { ...el, content: { ...el.content, ...a.payload.content } } };
     }
+    case 'elements.update': {
+      const next = { ...elements };
+      for (const u of a.payload.updates) {
+        const el = next[u.id];
+        if (el) next[u.id] = { ...el, content: { ...el.content, ...u.content } };
+      }
+      return next;
+    }
     case 'element.resize': {
       const el = elements[a.payload.id];
       if (!el) return elements;
@@ -150,6 +170,23 @@ function inverseDraft(a: Action): Draft | null {
       const el = els[a.payload.id];
       if (!el) return null;
       return { type: 'element.update', boardId: a.boardId, payload: { id: el.id, content: el.content } };
+    }
+    case 'elements.update': {
+      // Restaura SÓ as chaves tocadas, com o valor anterior — inclusive
+      // `undefined`, que remove a chave no merge do applyTo. Sem isso, um
+      // groupId recém-adicionado sobreviveria ao undo.
+      const updates = a.payload.updates
+        .map((u) => {
+          const el = els[u.id];
+          if (!el) return null;
+          const content: Record<string, unknown> = {};
+          for (const key of Object.keys(u.content)) content[key] = el.content[key];
+          return { id: u.id, content };
+        })
+        .filter(Boolean) as { id: string; content: Record<string, unknown> }[];
+      return updates.length
+        ? { type: 'elements.update', boardId: a.boardId, payload: { updates } }
+        : null;
     }
     case 'element.resize': {
       const el = els[a.payload.id];
@@ -255,13 +292,20 @@ export function createElement(partial: Partial<MnElement> & { type: MnElement['t
 
 export function moveElements(moves: MoveItem[]) {
   const boardId = state.boardId;
-  if (!boardId || !moves.length) return;
-  perform({ id: crypto.randomUUID(), boardId, type: 'elements.move', payload: { moves } });
+  if (!boardId) return;
+  // trava é guarda de domínio, não só de UI: elemento travado nunca se move
+  const allowed = moves.filter((m) => {
+    const el = state.elements[m.id];
+    return el && !isLocked(el);
+  });
+  if (!allowed.length) return;
+  perform({ id: crypto.randomUUID(), boardId, type: 'elements.move', payload: { moves: allowed } });
 }
 
 export function resizeElement(id: string, w: number, h: number, content?: Record<string, unknown>) {
   const boardId = state.boardId;
-  if (!boardId) return;
+  const el = state.elements[id];
+  if (!boardId || !el || isLocked(el)) return;
   perform({
     id: crypto.randomUUID(),
     boardId,
@@ -279,8 +323,120 @@ export function updateContent(id: string, content: Record<string, unknown>) {
 export function deleteElements(ids: string[]) {
   const boardId = state.boardId;
   if (!boardId) return;
-  for (const id of ids) {
+  // travado não apaga — nem pelo Delete nem pelo menu "Remover"
+  const allowed = ids.filter((id) => {
+    const el = state.elements[id];
+    return el && !isLocked(el);
+  });
+  if (!allowed.length) return;
+  for (const id of allowed) {
     perform({ id: crypto.randomUUID(), boardId, type: 'element.delete', payload: { id } });
   }
   patch({ selection: [], editing: null });
+}
+
+// ---------- comandos de layout (alinhar / distribuir / auto-layout) ----------
+
+type Item = { id: string; rect: Rect };
+
+const rectOf = (el: MnElement): Rect => ({ x: el.x!, y: el.y!, w: el.w ?? 26, h: el.h ?? 8 });
+
+/** Ids da seleção que dá para posicionar (ignora board/auto e pais). */
+function selectionItems(): Item[] {
+  const items: Item[] = [];
+  for (const id of state.selection) {
+    const el = state.elements[id];
+    if (!el || el.section !== 'canvas' || el.x == null || el.y == null) continue;
+    items.push({ id, rect: rectOf(el) });
+  }
+  return items;
+}
+
+/** Aplica as posições numa única `elements.move` (um passo de undo). */
+function applyPositions(items: Item[], placed: Placed[]) {
+  const moves = items
+    .map((it, i) => ({ id: it.id, x: placed[i].x, y: placed[i].y }))
+    .filter((m) => {
+      const el = state.elements[m.id];
+      return el && (el.x !== m.x || el.y !== m.y);
+    });
+  if (moves.length) moveElements(moves);
+}
+
+/** Alinha a seleção (2+ elementos) pela bounding box dela. */
+export function alignSelection(mode: AlignMode) {
+  const items = selectionItems();
+  if (items.length < 2) return;
+  applyPositions(items, alignRects(items.map((i) => i.rect), mode));
+}
+
+/** Distribui a seleção (3+ elementos) com vãos iguais. */
+export function distributeSelection(axis: 'x' | 'y') {
+  const items = selectionItems();
+  if (items.length < 3) return;
+  applyPositions(items, distributeRects(items.map((i) => i.rect), axis));
+}
+
+/**
+ * Auto-layout da seleção; sem seleção, de todos os cartões do quadro.
+ * Grade ou coluna, sempre mexendo em tudo de uma vez (um undo).
+ */
+export function autoLayout(kind: 'grid' | 'column') {
+  const selected = selectionItems();
+  const items = selected.length
+    ? selected
+    : Object.values(state.elements)
+        .filter((el) => el.section === 'canvas' && el.type === 'card' && el.x != null && el.y != null)
+        .map((el) => ({ id: el.id, rect: rectOf(el) }));
+  if (!items.length) return;
+
+  const rects = items.map((i) => i.rect);
+  applyPositions(items, kind === 'grid' ? layoutGrid(rects) : layoutColumn(rects));
+}
+
+// ---------- grupos e trava ----------
+
+/** Aplica várias mudanças de `content` como UM passo de undo. */
+function updateMany(updates: { id: string; content: Record<string, unknown> }[]) {
+  const boardId = state.boardId;
+  if (!boardId || !updates.length) return;
+  perform({
+    id: crypto.randomUUID(),
+    boardId,
+    type: 'elements.update',
+    payload: { updates },
+  });
+}
+
+const selectedElements = (ids?: string[]) =>
+  (ids ?? state.selection)
+    .map((id) => state.elements[id])
+    .filter((el): el is MnElement => Boolean(el));
+
+/** Dá um groupId novo a 2+ elementos selecionados (uma ação, um undo). */
+export function groupSelection(ids?: string[]): string | null {
+  const boardId = state.boardId;
+  const els = selectedElements(ids);
+  if (!boardId || els.length < 2) return null;
+  const groupId = crypto.randomUUID();
+  updateMany(els.map((el) => ({ id: el.id, content: { groupId } })));
+  return groupId;
+}
+
+/** Remove o groupId dos membros selecionados que têm grupo (uma ação). */
+export function ungroupSelection(ids?: string[]) {
+  const els = selectedElements(ids).filter((el) => groupIdOf(el) !== null);
+  if (!els.length) return;
+  updateMany(els.map((el) => ({ id: el.id, content: { groupId: undefined } })));
+}
+
+/**
+ * Trava tudo que está selecionado; se já estiver tudo travado, destrava.
+ * `undefined` remove a chave, mantendo o JSON limpo.
+ */
+export function toggleLock(ids?: string[]) {
+  const els = selectedElements(ids);
+  if (!els.length) return;
+  const locked = !els.every(isLocked);
+  updateMany(els.map((el) => ({ id: el.id, content: { locked: locked ? true : undefined } })));
 }

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { GU, clamp, pushOut, screenToWorld, snapToGrid } from './geometry.ts';
+import { GU, clamp, pushOut, screenToWorld, snapRects, snapToGrid, type Guide } from './geometry.ts';
 import * as store from './store.ts';
+import { expandSelection, groupIdOf, isLocked } from './selection.ts';
 import { backend } from './platform.ts';
 import { ElementView } from './ElementView.tsx';
 import { DrawView, DrawSvg } from './DrawView.tsx';
@@ -19,6 +20,7 @@ import {
   type DrawShape,
   type Tool,
 } from './draw.ts';
+import { linkPreviewOf } from './preview.ts';
 
 type Interaction =
   | { mode: 'pan'; startX: number; startY: number; view: store.View }
@@ -31,6 +33,7 @@ type Draft = { shape: DrawShape; points: number[]; stroke: string; strokeWidth: 
 type Props = {
   tool: Tool;
   onToolChange: (tool: Tool) => void;
+  presenting?: boolean;
 };
 
 const PREF_STROKE = 'mesa.draw.stroke';
@@ -50,14 +53,20 @@ function writePref(key: string, value: string) {
   } catch {}
 }
 
-export function Canvas({ tool, onToolChange }: Props) {
+export function Canvas({ tool, onToolChange, presenting = false }: Props) {
   const s = store.useStore();
   const hostRef = useRef<HTMLDivElement>(null);
   const interaction = useRef<Interaction | null>(null);
   const dragPosRef = useRef<Record<string, { x: number; y: number }>>({});
   const resizeRef = useRef<{ id: string; w: number; h: number } | null>(null);
 
+  // durante a apresentação o overlay captura os eventos; o ref é o cinto de
+  // segurança para os listeners de window (teclado, colar, roda)
+  const presentingRef = useRef(presenting);
+  presentingRef.current = presenting;
+
   const [dragPos, setDragPos] = useState<Record<string, { x: number; y: number }>>({});
+  const [guides, setGuides] = useState<Guide[]>([]);
   const [resizeSize, setResizeSize] = useState<{ id: string; w: number; h: number } | null>(null);
   const [canvasSize, setCanvasSize] = useState({ w: 0, h: 0 });
   const [menu, setMenu] = useState<{ id: string; x: number; y: number } | null>(null);
@@ -65,6 +74,21 @@ export function Canvas({ tool, onToolChange }: Props) {
   const [draft, setDraft] = useState<Draft | null>(null);
   const [stroke, setStroke] = useState<string>(() => readPref(PREF_STROKE) || STROKE_PRESETS[0]);
   const [strokeWidth, setStrokeWidth] = useState<number>(() => clampStroke(Number(readPref(PREF_WIDTH)) || 2));
+  const [notice, setNotice] = useState<string | null>(null);
+  const noticeTimer = useRef(0);
+
+  // aviso curto no rodapé do canvas (falha de preview, busca em andamento…)
+  const notify = (text: string) => {
+    setNotice(text);
+    if (noticeTimer.current) clearTimeout(noticeTimer.current);
+    noticeTimer.current = window.setTimeout(() => setNotice(null), 4500);
+  };
+  useEffect(
+    () => () => {
+      if (noticeTimer.current) clearTimeout(noticeTimer.current);
+    },
+    [],
+  );
 
   const pointOf = (clientX: number, clientY: number) => {
     const host = hostRef.current!;
@@ -77,6 +101,7 @@ export function Canvas({ tool, onToolChange }: Props) {
     if (!host) return;
     const onWheel = (e: WheelEvent) => {
       e.preventDefault();
+      if (presentingRef.current) return;
       const v = store.getState().view;
       if (e.ctrlKey || e.metaKey) {
         const rect = host.getBoundingClientRect();
@@ -114,17 +139,55 @@ export function Canvas({ tool, onToolChange }: Props) {
       }
 
       if (it.mode === 'drag') {
-        const dx = p.x - it.start.x;
-        const dy = p.y - it.start.y;
+        const dxGu = (p.x - it.start.x) / GU;
+        const dyGu = (p.y - it.start.y) / GU;
+        const state = store.getState();
+
+        // caixa que se move: a da seleção inteira, para a guia refletir o conjunto
+        let minX = Infinity;
+        let minY = Infinity;
+        let maxX = -Infinity;
+        let maxY = -Infinity;
+        for (const [id, origin] of it.origins) {
+          const el = state.elements[id];
+          const w = el?.w ?? 26;
+          const h = el?.h ?? 8;
+          minX = Math.min(minX, origin.x + dxGu);
+          minY = Math.min(minY, origin.y + dyGu);
+          maxX = Math.max(maxX, origin.x + dxGu + w);
+          maxY = Math.max(maxY, origin.y + dyGu + h);
+        }
+
+        let snapDx = 0;
+        let snapDy = 0;
+        let nextGuides: Guide[] = [];
+        if (Number.isFinite(minX)) {
+          const others = Object.values(state.elements).filter(
+            (el) => el.section === 'canvas' && el.x != null && el.y != null && !it.origins.has(el.id),
+          );
+          const snap = snapRects(
+            { x: minX, y: minY, w: maxX - minX, h: maxY - minY },
+            others.map((el) => ({
+              id: el.id,
+              rect: { x: el.x!, y: el.y!, w: el.w ?? 26, h: el.h ?? 8 },
+            })),
+            6 / state.view.zoom / GU, // 6 px de tela, em unidades de grade
+          );
+          snapDx = snap.dx;
+          snapDy = snap.dy;
+          nextGuides = snap.guides;
+        }
+
+        // arredonda o delta (não cada posição) para preservar os offsets do grupo
+        const ndx = Math.round(dxGu + snapDx);
+        const ndy = Math.round(dyGu + snapDy);
         const next: Record<string, { x: number; y: number }> = {};
         for (const [id, origin] of it.origins) {
-          next[id] = {
-            x: Math.round((origin.x * GU + dx) / GU),
-            y: Math.round((origin.y * GU + dy) / GU),
-          };
+          next[id] = { x: origin.x + ndx, y: origin.y + ndy };
         }
         dragPosRef.current = next;
         setDragPos(next);
+        setGuides(nextGuides);
         return;
       }
 
@@ -172,8 +235,10 @@ export function Canvas({ tool, onToolChange }: Props) {
             w: primary?.w ?? 26,
             h: primary?.h ?? 8,
           };
+          // travado não é empurrado: a trava vale também para a colisão
           const others = Object.values(state.elements).filter(
-            (el) => el.section === 'canvas' && el.x != null && el.id !== it.primaryId && !dragged[el.id],
+            (el) =>
+              el.section === 'canvas' && el.x != null && el.id !== it.primaryId && !dragged[el.id] && !isLocked(el),
           );
           const pushes = pushOut(
             rect,
@@ -208,6 +273,7 @@ export function Canvas({ tool, onToolChange }: Props) {
 
         dragPosRef.current = {};
         setDragPos({});
+        setGuides([]);
       }
 
       if (it.mode === 'resize' && resizeRef.current) {
@@ -311,6 +377,7 @@ export function Canvas({ tool, onToolChange }: Props) {
 
   useEffect(() => {
     const onPaste = (e: ClipboardEvent) => {
+      if (presentingRef.current) return;
       if (!backend) return;
       const files = [...(e.clipboardData?.files ?? [])];
       if (!files.length) return;
@@ -325,12 +392,22 @@ export function Canvas({ tool, onToolChange }: Props) {
   // ---- teclado ----
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (presentingRef.current) return;
       const state = store.getState();
       const target = e.target as HTMLElement | null;
+      const tag = target?.tagName;
+      // checkbox/radio/botão não são "digitação": neles o Ctrl+Z deve desfazer o
+      // quadro (é o que faz o undo do último toggle de tarefa funcionar).
+      const isTextField =
+        tag === 'INPUT' &&
+        !['checkbox', 'radio', 'button', 'submit', 'reset', 'file', 'range', 'color'].includes(
+          (target as HTMLInputElement).type,
+        );
       const typing =
         state.editing !== null ||
-        target?.tagName === 'INPUT' ||
-        target?.tagName === 'TEXTAREA' ||
+        isTextField ||
+        tag === 'TEXTAREA' ||
+        tag === 'SELECT' ||
         target?.isContentEditable === true;
 
       if (e.key === 'Escape') {
@@ -393,6 +470,7 @@ export function Canvas({ tool, onToolChange }: Props) {
   };
 
   const onBackgroundDown = (e: React.PointerEvent) => {
+    if (presentingRef.current) return;
     const target = e.target as HTMLElement;
     if (target.closest('.el')) return;
     if (tool !== 'select') {
@@ -412,6 +490,7 @@ export function Canvas({ tool, onToolChange }: Props) {
 
   const onBackgroundDoubleClick = (e: React.MouseEvent) => {
     if (tool !== 'select') return;
+    if (presentingRef.current) return;
     const target = e.target as HTMLElement;
     if (target.closest('.el')) return;
     const p = pointOf(e.clientX, e.clientY);
@@ -430,6 +509,7 @@ export function Canvas({ tool, onToolChange }: Props) {
 
   const onElementDown = (e: React.PointerEvent, id: string) => {
     e.stopPropagation();
+    if (presentingRef.current) return;
     // ferramenta de desenho ativa: o arrasto desenha por cima do que estiver embaixo
     if (tool !== 'select') {
       e.preventDefault();
@@ -442,24 +522,33 @@ export function Canvas({ tool, onToolChange }: Props) {
     // sair da edição de outro cartão comita o texto (o ElementView observa editing)
     if (state.editing !== null) store.setEditing(null);
 
-    const selection = e.shiftKey
+    // clicar (ou shift-clicar) num membro puxa o grupo inteiro
+    const base = e.shiftKey
       ? state.selection.includes(id)
         ? state.selection
         : [...state.selection, id]
       : state.selection.includes(id)
         ? state.selection
         : [id];
+    const selection = expandSelection(state.elements, base);
     store.setSelection(selection);
 
     const p = pointOf(e.clientX, e.clientY);
+    // travado fica de fora do arrasto; a seleção mista move só o que está solto
     const origins = new Map<string, { x: number; y: number }>();
     for (const sid of selection) {
       const el = state.elements[sid];
-      if (el && el.x != null && el.y != null) origins.set(sid, { x: el.x, y: el.y });
+      if (el && !isLocked(el) && el.x != null && el.y != null) origins.set(sid, { x: el.x, y: el.y });
     }
-    interaction.current = { mode: 'drag', start: p, primaryId: id, origins };
+    // tudo travado: o drag nem começa
+    if (!origins.size) return;
+
+    // se o ponteiro caiu num travado, ancora o arrasto no primeiro solto
+    const primaryId = origins.has(id) ? id : [...origins.keys()][0];
+    interaction.current = { mode: 'drag', start: p, primaryId, origins };
     dragPosRef.current = {};
     setDragPos({});
+    setGuides([]);
   };
 
   const openMenu = (e: React.MouseEvent, id: string) => {
@@ -469,12 +558,40 @@ export function Canvas({ tool, onToolChange }: Props) {
     if (store.getState().editing !== null) store.setEditing(null);
     const box = hostRef.current?.getBoundingClientRect();
     if (!box) return;
-    store.setSelection([id]);
+    // botão direito: preserva a seleção múltipla (permite alinhar/distribuir o
+    // grupo pelo menu) e expande para o grupo inteiro quando o item pertence a um
+    const current = store.getState().selection;
+    const selection = expandSelection(store.getState().elements, current.includes(id) ? current : [id]);
+    store.setSelection(selection);
+    const menuHeight = selection.length >= 2 ? 430 : 300;
     setMenu({
       id,
-      x: Math.min(e.clientX - box.left, Math.max(0, box.width - 200)),
-      y: Math.min(e.clientY - box.top, Math.max(0, box.height - 190)),
+      x: Math.min(e.clientX - box.left, Math.max(0, box.width - 220)),
+      y: Math.min(e.clientY - box.top, Math.max(0, box.height - menuHeight)),
     });
+  };
+
+  // Busca só quando o usuário pede. O resultado entra em content.preview com um
+  // único element.update (um passo de undo); o Go guarda JSON + mídia em disco.
+  const fetchPreview = async (id: string) => {
+    const el = store.getState().elements[id];
+    if (!el || !backend) return;
+    const url = String(el.content.url ?? '');
+    if (!url) {
+      notify('este cartão não tem link para buscar');
+      return;
+    }
+    notify('buscando preview…');
+    try {
+      const preview = await backend.fetchLinkPreview(url);
+      store.updateContent(id, { preview });
+      notify('preview atualizado');
+    } catch (err) {
+      const message =
+        err instanceof Error ? err.message : typeof err === 'string' ? err : 'falha de rede';
+      console.error('[mesa] falha ao buscar preview', err);
+      notify(`não consegui buscar o preview: ${message}`);
+    }
   };
 
   useEffect(() => {
@@ -495,10 +612,13 @@ export function Canvas({ tool, onToolChange }: Props) {
   };
 
   const duplicate = (el: (typeof s.elements)[string]) => {
-    const content =
+    // a cópia nasce solta: herdar o groupId a colocaria no grupo sem querer
+    // (para desenhos, os pontos absolutos também andam junto com x/y)
+    const content: Record<string, unknown> =
       el.type === 'draw'
         ? { ...el.content, points: translatePoints(readDrawContent(el.content).points, 2, 2) }
         : { ...el.content };
+    delete content.groupId;
     store.createElement({
       type: el.type,
       x: (el.x ?? 0) + 2,
@@ -512,7 +632,7 @@ export function Canvas({ tool, onToolChange }: Props) {
   const onResizeStart = (e: React.PointerEvent, id: string) => {
     e.stopPropagation();
     const el = store.getState().elements[id];
-    if (!el || el.x == null || el.y == null) return;
+    if (!el || isLocked(el) || el.x == null || el.y == null) return;
     interaction.current = {
       mode: 'resize',
       id,
@@ -526,6 +646,18 @@ export function Canvas({ tool, onToolChange }: Props) {
     const el = state.elements[id];
     if (state.editing === id) store.setEditing(null);
     if (el && String(el.content.text ?? '') !== text) store.updateContent(id, { text });
+  };
+
+  const commitCode = (id: string, code: string) => {
+    const state = store.getState();
+    const el = state.elements[id];
+    if (state.editing === id) store.setEditing(null);
+    if (el && String(el.content.code ?? '') !== code) store.updateContent(id, { code });
+  };
+
+  const commitLanguage = (id: string, language: string) => {
+    const el = store.getState().elements[id];
+    if (el && String(el.content.language ?? '') !== language) store.updateContent(id, { language });
   };
 
   const navigate = (worldX: number, worldY: number) => {
@@ -582,6 +714,17 @@ export function Canvas({ tool, onToolChange }: Props) {
   );
   const draftBox = draft ? boundsOfPoints(draft.points) : null;
 
+  // grupos com pelo menos um membro selecionado: todos os membros ganham o contorno
+  const activeGroups = useMemo(() => {
+    const groups = new Set<string>();
+    for (const id of s.selection) {
+      const el = s.elements[id];
+      const g = el ? groupIdOf(el) : null;
+      if (g) groups.add(g);
+    }
+    return groups;
+  }, [s.selection, s.elements]);
+
   return (
     <div className="canvas-wrap">
       <div
@@ -633,6 +776,7 @@ export function Canvas({ tool, onToolChange }: Props) {
               size={resizeSize?.id === el.id ? { w: resizeSize.w, h: resizeSize.h } : undefined}
               selected={s.selection.includes(el.id)}
               editing={s.editing === el.id}
+              inGroup={activeGroups.has(groupIdOf(el) ?? '')}
               onPointerDown={(e) => onElementDown(e, el.id)}
               onContextMenu={(e) => openMenu(e, el.id)}
               mediaBase={s.mediaBase}
@@ -640,6 +784,11 @@ export function Canvas({ tool, onToolChange }: Props) {
                 if (tool !== 'select') return;
                 if (el.type === 'link' && backend && el.content.url) {
                   void backend.openExternal(String(el.content.url));
+                  return;
+                }
+                // trava bloqueia edição de texto/legenda (o link acima ainda abre)
+                if (isLocked(el)) {
+                  store.setSelection(expandSelection(store.getState().elements, [el.id]));
                   return;
                 }
                 if (el.type === 'image') {
@@ -652,6 +801,16 @@ export function Canvas({ tool, onToolChange }: Props) {
               }}
               onResizeStart={(e) => onResizeStart(e, el.id)}
               onCommitText={(text) => commitText(el.id, text)}
+              onUpdateContent={(content) => {
+                // um flush de desmonte pode chegar depois de troca de quadro/remoção
+                if (store.getState().elements[el.id]) store.updateContent(el.id, content);
+              }}
+              onConsumeEditing={() => {
+                if (store.getState().editing !== null) store.setEditing(null);
+              }}
+              onCommitCode={(code) => commitCode(el.id, code)}
+              onCommitLanguage={(language) => commitLanguage(el.id, language)}
+              onExitEditing={() => store.setEditing(null)}
             />
           ),
         )}
@@ -685,6 +844,26 @@ export function Canvas({ tool, onToolChange }: Props) {
             </svg>
           </div>
         )}
+
+        {guides.map((g, i) => {
+          // a espessura é dividida pelo zoom para a guia ficar com 1 px de tela
+          const thickness = 1 / s.view.zoom;
+          const style =
+            g.axis === 'x'
+              ? {
+                  left: g.pos * GU - thickness / 2,
+                  top: g.from * GU,
+                  width: thickness,
+                  height: (g.to - g.from) * GU,
+                }
+              : {
+                  left: g.from * GU,
+                  top: g.pos * GU - thickness / 2,
+                  width: (g.to - g.from) * GU,
+                  height: thickness,
+                };
+          return <div key={`${g.axis}-${i}`} className="guide" style={style} />;
+        })}
       </div>
 
       {elements.length === 0 && (
@@ -721,18 +900,54 @@ export function Canvas({ tool, onToolChange }: Props) {
         }}
       />
 
+      {notice && (
+        <div className="toast" role="status">
+          {notice}
+        </div>
+      )}
+
       {menu &&
         (() => {
           const el = s.elements[menu.id];
           if (!el) return null;
+          const selection = s.selection.length ? s.selection : [el.id];
+          const selected = selection
+            .map((sid) => s.elements[sid])
+            .filter((x): x is (typeof s.elements)[string] => Boolean(x));
+          const elLocked = isLocked(el);
+          const allLocked = selected.length > 0 && selected.every(isLocked);
+          const groupIds = new Set(selected.map(groupIdOf).filter((g): g is string => Boolean(g)));
+          const allSameGroup =
+            groupIds.size === 1 && selected.every((x) => groupIdOf(x) === [...groupIds][0]);
           const hasTitle = Boolean(el.content.title);
+          const preview = el.type === 'link' ? linkPreviewOf(el.content) : null;
           return (
             <div
               className="ctx-menu"
               style={{ left: menu.x, top: menu.y }}
               onPointerDown={(e) => e.stopPropagation()}
             >
-              {el.type === 'image' && (
+              {el.type === 'link' && (
+                <button
+                  onClick={() => {
+                    void fetchPreview(el.id);
+                    setMenu(null);
+                  }}
+                >
+                  Buscar preview
+                </button>
+              )}
+              {el.type === 'link' && preview && (
+                <button
+                  onClick={() => {
+                    store.updateContent(el.id, { preview: null });
+                    setMenu(null);
+                  }}
+                >
+                  Remover preview
+                </button>
+              )}
+              {el.type === 'image' && !elLocked && (
                 <button
                   onClick={() => {
                     setTitleEdit({ id: el.id, value: String(el.content.title ?? '') });
@@ -742,7 +957,7 @@ export function Canvas({ tool, onToolChange }: Props) {
                   {hasTitle ? 'Editar título…' : 'Adicionar título…'}
                 </button>
               )}
-              {el.type === 'image' && hasTitle && (
+              {el.type === 'image' && hasTitle && !elLocked && (
                 <button
                   onClick={() => {
                     store.updateContent(el.id, { title: '' });
@@ -752,6 +967,93 @@ export function Canvas({ tool, onToolChange }: Props) {
                   Remover título
                 </button>
               )}
+              {s.selection.length >= 2 && (
+                <>
+                  <div className="ctx-sep" />
+                  <span className="ctx-label">alinhar</span>
+                  <div className="ctx-grid">
+                    <button
+                      title="alinhar à esquerda"
+                      onClick={() => {
+                        store.alignSelection('left');
+                        setMenu(null);
+                      }}
+                    >
+                      esquerda
+                    </button>
+                    <button
+                      title="centralizar na horizontal"
+                      onClick={() => {
+                        store.alignSelection('centerX');
+                        setMenu(null);
+                      }}
+                    >
+                      centro (H)
+                    </button>
+                    <button
+                      title="alinhar à direita"
+                      onClick={() => {
+                        store.alignSelection('right');
+                        setMenu(null);
+                      }}
+                    >
+                      direita
+                    </button>
+                    <button
+                      title="alinhar ao topo"
+                      onClick={() => {
+                        store.alignSelection('top');
+                        setMenu(null);
+                      }}
+                    >
+                      topo
+                    </button>
+                    <button
+                      title="centralizar na vertical"
+                      onClick={() => {
+                        store.alignSelection('centerY');
+                        setMenu(null);
+                      }}
+                    >
+                      centro (V)
+                    </button>
+                    <button
+                      title="alinhar à base"
+                      onClick={() => {
+                        store.alignSelection('bottom');
+                        setMenu(null);
+                      }}
+                    >
+                      base
+                    </button>
+                  </div>
+                  <div className="ctx-sep" />
+                  <span className="ctx-label">distribuir</span>
+                  <div className="ctx-grid">
+                    <button
+                      title="distribuir com vãos iguais na horizontal"
+                      disabled={s.selection.length < 3}
+                      onClick={() => {
+                        store.distributeSelection('x');
+                        setMenu(null);
+                      }}
+                    >
+                      horizontal
+                    </button>
+                    <button
+                      title="distribuir com vãos iguais na vertical"
+                      disabled={s.selection.length < 3}
+                      onClick={() => {
+                        store.distributeSelection('y');
+                        setMenu(null);
+                      }}
+                    >
+                      vertical
+                    </button>
+                  </div>
+                </>
+              )}
+
               <button
                 onClick={() => {
                   duplicate(el);
@@ -760,14 +1062,44 @@ export function Canvas({ tool, onToolChange }: Props) {
               >
                 Duplicar
               </button>
+              {selection.length >= 2 && !allSameGroup && (
+                <button
+                  onClick={() => {
+                    store.groupSelection(selection);
+                    setMenu(null);
+                  }}
+                >
+                  Agrupar
+                </button>
+              )}
+              {groupIds.size > 0 && (
+                <button
+                  onClick={() => {
+                    store.ungroupSelection(selection);
+                    setMenu(null);
+                  }}
+                >
+                  Desagrupar
+                </button>
+              )}
               <button
-                className="danger"
                 onClick={() => {
-                  store.deleteElements([el.id]);
+                  store.toggleLock(selection);
                   setMenu(null);
                 }}
               >
-                Remover
+                {allLocked ? 'Destravar' : 'Travar'}
+              </button>
+              <button
+                className="danger"
+                disabled={allLocked}
+                title={allLocked ? 'Elementos travados não podem ser removidos' : undefined}
+                onClick={() => {
+                  store.deleteElements(selection);
+                  setMenu(null);
+                }}
+              >
+                {selection.length > 1 ? `Remover ${selection.length}` : 'Remover'}
               </button>
             </div>
           );

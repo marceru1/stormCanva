@@ -1,3 +1,30 @@
+export namespace main {
+
+	export class LinkPreview {
+	    url: string;
+	    title: string;
+	    description: string;
+	    image: string;
+	    favicon: string;
+	    fetchedAt: string;
+
+	    static createFrom(source: any = {}) {
+	        return new LinkPreview(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.url = source["url"];
+	        this.title = source["title"];
+	        this.description = source["description"];
+	        this.image = source["image"];
+	        this.favicon = source["favicon"];
+	        this.fetchedAt = source["fetchedAt"];
+	    }
+	}
+
+}
+
 export namespace store {
 	
 	export class BoardDoc {

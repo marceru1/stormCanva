@@ -1,5 +1,7 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Canvas } from './Canvas.tsx';
+import { Presenter } from './Presenter.tsx';
+import { presentFrames, type Frame } from './present.ts';
 import * as store from './store.ts';
 import { backend, type BoardMeta } from './platform.ts';
 import type { Tool } from './draw.ts';
@@ -22,6 +24,8 @@ export function App() {
   const [dialog, setDialog] = useState<{ kind: 'link' | 'image'; value: string } | null>(null);
   // ferramenta de desenho vive aqui para a topbar e a barra flutuante compartilharem
   const [tool, setTool] = useState<Tool>('select');
+  // frames ficam congelados ao apresentar: mexer na seleção não muda a sequência
+  const [presenting, setPresenting] = useState<Frame[] | null>(null);
 
   useEffect(() => {
     (async () => {
@@ -134,6 +138,20 @@ export function App() {
     }
   };
 
+  const addTodo = () => {
+    const id = store.createElement({
+      type: 'todo',
+      ...center(),
+      w: 30,
+      h: 20,
+      content: { items: [{ id: crypto.randomUUID(), text: '', done: false }] },
+    });
+    if (id) {
+      store.setSelection([id]);
+      store.setEditing(id);
+    }
+  };
+
   const addBoard = () => {
     const id = store.createElement({
       type: 'board',
@@ -146,6 +164,19 @@ export function App() {
   };
 
   const addLink = () => setDialog({ kind: 'link', value: '' });
+  const addCode = () => {
+    const id = store.createElement({
+      type: 'code',
+      ...center(),
+      w: 34,
+      h: 24,
+      content: { code: '', language: 'typescript' },
+    });
+    if (id) {
+      store.setSelection([id]);
+      store.setEditing(id);
+    }
+  };
   const addImage = async () => {
     if (backend?.pickImage) {
       const url = await backend.pickImage();
@@ -180,6 +211,18 @@ export function App() {
 
   const statusLabel = s.status === 'offline' ? 'não salvou' : 'salvo';
 
+  const presentable = useMemo(
+    () => presentFrames(Object.values(s.elements), s.selection),
+    [s.elements, s.selection],
+  );
+  const stopPresenting = useCallback(() => setPresenting(null), []);
+  const startPresenting = () => {
+    if (presentable.length) setPresenting(presentable);
+  };
+  const presentTitle = presentable.length
+    ? `Apresentar ${presentable.length} ${presentable.length === 1 ? 'frame' : 'frames'}`
+    : 'Nada para apresentar: crie um quadro, selecione elementos ou adicione cartões';
+
   if (error) {
     return (
       <div className="fatal">
@@ -193,7 +236,7 @@ export function App() {
   }
 
   return (
-    <div className="app">
+    <div className={presenting ? 'app is-presenting' : 'app'}>
       <header className="topbar">
         <div className="brand">
           <span className="brand-mark">▚</span>
@@ -225,7 +268,16 @@ export function App() {
         />
 
         <div className="topbar-actions">
+          <button
+            className="btn ghost"
+            onClick={startPresenting}
+            disabled={!presentable.length}
+            title={presentTitle}
+          >
+            ▶ apresentar
+          </button>
           <button className="btn ghost" onClick={addCard} title="Novo cartão">+ cartão</button>
+          <button className="btn ghost" onClick={addTodo} title="Nova lista de tarefas">+ tarefas</button>
           <button className="btn ghost" onClick={addBoard} title="Novo quadro aninhado">+ quadro</button>
           <button className="btn ghost" onClick={addLink} title="Novo link">+ link</button>
           <button className="btn ghost" onClick={() => void addImage()} title="Nova imagem">+ imagem</button>
@@ -236,9 +288,19 @@ export function App() {
           >
             + desenho
           </button>
+          <button className="btn ghost" onClick={addCode} title="Novo cartão de código">+ código</button>
           <button className="btn ghost" onClick={() => void newBoard()} title="Novo quadro">+ pasta</button>
           <button className="btn ghost" onClick={() => void doImport()} title="Importar quadro (.json)">importar</button>
           <button className="btn ghost" onClick={() => void doExport()} title="Exportar quadro (.json)">exportar</button>
+          <span className="layout-group" title="auto-layout: reposiciona a seleção (ou todos os cartões)">
+            <span className="layout-label">auto-layout</span>
+            <button className="btn ghost small" onClick={() => store.autoLayout('grid')} title="auto-layout: grade">
+              grade
+            </button>
+            <button className="btn ghost small" onClick={() => store.autoLayout('column')} title="auto-layout: coluna">
+              coluna
+            </button>
+          </span>
         </div>
 
         <div className="topbar-right">
@@ -252,7 +314,11 @@ export function App() {
         </div>
       </header>
 
-      {ready ? <Canvas tool={tool} onToolChange={setTool} /> : <div className="booting">abrindo o quadro…</div>}
+      {ready ? (
+        <Canvas tool={tool} onToolChange={setTool} presenting={presenting !== null} />
+      ) : (
+        <div className="booting">abrindo o quadro…</div>
+      )}
 
       {dialog && (
         <div className="dialog-backdrop" onPointerDown={() => setDialog(null)}>
@@ -289,6 +355,8 @@ export function App() {
         <span className="spacer" />
         <span className="datapath">{dataDir}</span>
       </footer>
+
+      {presenting && <Presenter frames={presenting} onClose={stopPresenting} />}
     </div>
   );
 }

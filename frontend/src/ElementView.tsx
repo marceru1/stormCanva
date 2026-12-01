@@ -1,6 +1,16 @@
 import { useEffect, useRef, type PointerEvent as ReactPointerEvent } from 'react';
 import type { MnElement } from './protocol.ts';
 import { GU } from './geometry.ts';
+import { isLocked } from './selection.ts';
+import { TodoView } from './TodoView.tsx';
+import { CodeView } from './CodeView.tsx';
+import {
+  linkPreviewOf,
+  previewFaviconSrc,
+  previewHost,
+  previewImageSrc,
+  resolveMediaUrl,
+} from './preview.ts';
 
 type Props = {
   el: MnElement;
@@ -8,12 +18,19 @@ type Props = {
   size?: { w: number; h: number };
   selected: boolean;
   editing: boolean;
+  /** membro de um grupo com algum membro selecionado: contorno tracejado */
+  inGroup?: boolean;
   onPointerDown: (e: ReactPointerEvent) => void;
   onContextMenu: (e: React.MouseEvent) => void;
   mediaBase?: string;
   onDoubleClick: () => void;
   onResizeStart: (e: ReactPointerEvent) => void;
   onCommitText: (text: string) => void;
+  onUpdateContent: (content: Record<string, unknown>) => void;
+  onConsumeEditing: () => void;
+  onCommitCode: (code: string) => void;
+  onCommitLanguage: (language: string) => void;
+  onExitEditing: () => void;
 };
 
 const textOf = (el: MnElement) => String(el.content.text ?? '');
@@ -24,12 +41,18 @@ export function ElementView({
   size,
   selected,
   editing,
+  inGroup = false,
   onPointerDown,
   onContextMenu,
   mediaBase,
   onDoubleClick,
   onResizeStart,
   onCommitText,
+  onUpdateContent,
+  onConsumeEditing,
+  onCommitCode,
+  onCommitLanguage,
+  onExitEditing,
 }: Props) {
   const editableRef = useRef<HTMLDivElement>(null);
   // texto corrente do contentEditable, alimentado por onInput: é a fonte da verdade
@@ -56,7 +79,9 @@ export function ElementView({
   // clique em outro elemento/botão, menu de contexto, troca de quadro) comita aqui.
   // Não depender do blur do browser: o setEditing(null) re-renderiza com
   // contentEditable={false} antes de o blur disparar, e ele nunca chega.
+  // Vale só para o cartão de texto: `todo` tem edição própria no TodoView.
   useEffect(() => {
+    if (el.type !== 'card') return;
     if (editing) {
       editingRef.current = true;
       draftRef.current = editableRef.current?.textContent ?? textOf(el);
@@ -73,6 +98,7 @@ export function ElementView({
   commitRef.current = onCommitText;
   useEffect(
     () => () => {
+      if (el.type !== 'card') return;
       if (!editingRef.current) return;
       editingRef.current = false;
       commitRef.current(readText());
@@ -96,6 +122,7 @@ export function ElementView({
 
   const w = size?.w ?? el.w ?? 26;
   const h = size?.h ?? el.h;
+  const locked = isLocked(el);
 
   const style = {
     left: pos.x * GU,
@@ -105,12 +132,18 @@ export function ElementView({
   } as const;
 
   const common = {
-    className: `el el-${el.type}${selected ? ' is-selected' : ''}`,
+    className: `el el-${el.type}${selected ? ' is-selected' : ''}${locked ? ' is-locked' : ''}${inGroup ? ' in-group' : ''}`,
     style,
     onPointerDown,
     onContextMenu,
     onDoubleClick,
   };
+
+  // preview só existe em link e depois que o usuário pediu a busca
+  const preview = el.type === 'link' ? linkPreviewOf(el.content) : null;
+  const previewImage = preview ? previewImageSrc(preview, mediaBase) : '';
+  const previewFavicon = preview ? previewFaviconSrc(preview, mediaBase) : '';
+  const previewSite = preview ? previewHost(preview, String(el.content.url ?? '')) : '';
 
   return (
     <div {...common} data-id={el.id}>
@@ -118,7 +151,7 @@ export function ElementView({
         <div
           ref={editableRef}
           className="el-body"
-          contentEditable={editing}
+          contentEditable={editing && !locked}
           suppressContentEditableWarning
           spellCheck={false}
           onInput={(e) => {
@@ -151,7 +184,7 @@ export function ElementView({
       {el.type === 'image' && (
         <div className="media-face">
           {el.content.url ? (
-            <img src={resolveMedia(String(el.content.url), mediaBase)} alt="" draggable={false} />
+            <img src={resolveMediaUrl(String(el.content.url), mediaBase)} alt="" draggable={false} />
           ) : (
             <span className="media-empty">imagem</span>
           )}
@@ -163,21 +196,64 @@ export function ElementView({
         </div>
       )}
 
-      {el.type === 'link' && (
-        <div className="link-face">
-          <span className="link-site">{safeHost(String(el.content.url ?? ''))}</span>
-          <span className="link-title">{String(el.content.title ?? el.content.url ?? 'link')}</span>
-        </div>
+      {el.type === 'link' &&
+        (preview ? (
+          <div className="link-face link-preview">
+            {previewImage ? (
+              <div className="link-preview-media">
+                <img src={previewImage} alt="" draggable={false} />
+              </div>
+            ) : null}
+            <div className="link-preview-body">
+              <span className="link-site">
+                {previewFavicon ? (
+                  <img className="link-favicon" src={previewFavicon} alt="" draggable={false} />
+                ) : null}
+                {previewSite}
+              </span>
+              <span className="link-title">
+                {preview.title || String(el.content.title ?? el.content.url ?? 'link')}
+              </span>
+              {preview.description ? <span className="link-desc">{preview.description}</span> : null}
+            </div>
+          </div>
+        ) : (
+          <div className="link-face">
+            <span className="link-site">{safeHost(String(el.content.url ?? ''))}</span>
+            <span className="link-title">{String(el.content.title ?? el.content.url ?? 'link')}</span>
+          </div>
+        ))}
+
+      {el.type === 'todo' && (
+        <TodoView
+          el={el}
+          editing={editing}
+          onUpdateContent={onUpdateContent}
+          onConsumeEditing={onConsumeEditing}
+        />
       )}
 
-      {selected && <div className="resize-handle" onPointerDown={onResizeStart} />}
+      {el.type === 'code' && (
+        <CodeView
+          code={String(el.content.code ?? '')}
+          language={String(el.content.language ?? '')}
+          title={el.content.title ? String(el.content.title) : undefined}
+          editing={editing}
+          onCommitCode={onCommitCode}
+          onLanguageChange={onCommitLanguage}
+          onExitEditing={onExitEditing}
+        />
+      )}
+
+      {locked && (
+        <span className="el-lock" aria-hidden="true" title="Travado">
+          🔒
+        </span>
+      )}
+
+      {selected && !locked && <div className="resize-handle" onPointerDown={onResizeStart} />}
     </div>
   );
-}
-
-function resolveMedia(url: string, base?: string) {
-  if (url.startsWith('media/') && base) return base + url.slice('media/'.length);
-  return url;
 }
 
 function safeHost(url: string) {

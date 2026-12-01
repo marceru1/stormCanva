@@ -12,7 +12,7 @@
     "wails:build": "wails build",
     "wails:run": "build/bin/stormCanva.exe",
     "test:go": "go test ./...",
-    "test:web": "npm run test:geo -w frontend",
+    "test:web": "npm run test:unit -w frontend",
     "typecheck": "tsc -p frontend/tsconfig.json --noEmit",
     "test": "npm run test:go && npm run test:web"
   },
