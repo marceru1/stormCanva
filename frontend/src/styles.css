@@ -100,6 +100,11 @@ body {
 .btn:hover { border-color: #cfc6b9; background: #fdfbf7; }
 .btn.ghost { border-color: transparent; color: var(--muted); }
 .btn.ghost:hover { background: var(--brand-soft); color: var(--brand); }
+.btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.btn.ghost:disabled:hover { background: transparent; color: var(--muted); }
 
 .topbar-right { margin-left: auto; display: flex; align-items: center; gap: 12px; }
 
@@ -605,3 +610,69 @@ body {
 }
 .ctx-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 2px; }
 .ctx-grid button { padding: 7px 9px; }
+
+/* ---------- apresentação ---------- */
+
+/* a apresentação esconde a moldura do app; o canvas passa a ocupar tudo */
+.app.is-presenting .topbar,
+.app.is-presenting .statusbar,
+.app.is-presenting .overlay-side,
+.app.is-presenting .empty-hint { display: none; }
+.app.is-presenting .canvas { cursor: default; }
+.app.is-presenting .el.is-selected { border-color: var(--line); box-shadow: var(--shadow); }
+.app.is-presenting .el.is-selected .resize-handle { display: none; }
+
+.presenter {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  cursor: pointer;
+  outline: none;
+  user-select: none;
+  /* centro transparente: o quadro aparece; leve vinheta nas bordas */
+  background: radial-gradient(
+    120% 100% at 50% 45%,
+    rgba(247, 244, 239, 0) 52%,
+    rgba(90, 74, 52, 0.14) 100%
+  );
+}
+
+.presenter-close {
+  position: absolute;
+  top: 14px;
+  right: 16px;
+  width: 34px;
+  height: 34px;
+  border: 1px solid var(--line);
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.82);
+  color: var(--muted);
+  font-size: 19px;
+  line-height: 1;
+  cursor: pointer;
+  opacity: 0.55;
+  transition: opacity 120ms ease;
+}
+.presenter-close:hover { opacity: 1; color: var(--ink); }
+
+.presenter-hud {
+  position: absolute;
+  right: 18px;
+  bottom: 16px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  pointer-events: none;
+  font: 600 12px/1 var(--mono);
+  color: var(--muted);
+}
+.presenter-count {
+  padding: 6px 11px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.8);
+  border: 1px solid var(--line);
+  box-shadow: var(--shadow);
+  letter-spacing: 0.03em;
+}
+.presenter-hint { opacity: 0.62; }
+
