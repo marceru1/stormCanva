@@ -31,3 +31,5 @@ export function Quit():Promise<void>;
 export function RevealDataDir():Promise<void>;
 
 export function SaveBoard(arg1:store.BoardDoc):Promise<store.BoardMeta>;
+
+export function SaveFileBytes(arg1:string,arg2:string):Promise<string>;

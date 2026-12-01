@@ -164,6 +164,21 @@ func (a *App) ExportBoard(id string) (string, error) {
 	return path, nil
 }
 
+// SaveFileBytes abre o diálogo de salvar e grava os bytes (export de PNG/PDF/MD).
+func (a *App) SaveFileBytes(defaultName string, data []byte) (string, error) {
+	path, err := runtime.SaveFileDialog(a.ctx, runtime.SaveDialogOptions{
+		Title:           "Exportar",
+		DefaultFilename: defaultName,
+	})
+	if err != nil || path == "" {
+		return "", nil // cancelado
+	}
+	if err := os.WriteFile(path, data, 0o644); err != nil {
+		return "", err
+	}
+	return path, nil
+}
+
 func (a *App) ImportBoard() (*store.BoardMeta, error) {
 	if a.board == nil {
 		return nil, errors.New("armazenamento indisponível")

@@ -23,6 +23,8 @@ export type DesktopBackend = {
   saveBoard(doc: BoardDoc): Promise<{ id: string; updatedAt: string; seq: number }>;
   deleteBoard(id: string): Promise<unknown>;
   exportBoard(id: string): Promise<string | null>;
+  /** salva bytes quaisquer (PNG/PDF/MD) pelo diálogo nativo; null = cancelado */
+  saveFileBytes?(defaultName: string, bytes: Uint8Array): Promise<string | null>;
   importBoard(): Promise<BoardMeta | null>;
   addMedia(name: string, bytes: Uint8Array): Promise<string>;
   pickImage?: () => Promise<string | null>;
@@ -60,6 +62,8 @@ export const backend: DesktopBackend | undefined = wailsApp
       saveBoard: (doc) => wailsApp.SaveBoard(doc),
       deleteBoard: (id) => wailsApp.DeleteBoard(id),
       exportBoard: (id) => wailsApp.ExportBoard(id).then((path: string) => path || null),
+      saveFileBytes: (defaultName, bytes) =>
+        wailsApp.SaveFileBytes(defaultName, toBase64(bytes)).then((path: string) => path || null),
       importBoard: () => wailsApp.ImportBoard().then((meta: BoardMeta | null) => meta ?? null),
       addMedia: (name, bytes) => wailsApp.AddMedia(name, toBase64(bytes)),
       pickImage: () => wailsApp.PickImage().then((url: string) => url || null),
