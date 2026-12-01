@@ -30,10 +30,24 @@ type Interaction =
 
 type Draft = { shape: DrawShape; points: number[]; stroke: string; strokeWidth: number };
 
+/** o que o menu de botão direito (no fundo) pode criar */
+export type NewKind = 'card' | 'todo' | 'code' | 'link' | 'image' | 'board' | 'folder';
+
+export const NEW_ITEMS: { kind: NewKind; label: string; hint: string }[] = [
+  { kind: 'card', label: 'Cartão', hint: 'nota de texto' },
+  { kind: 'todo', label: 'Lista de tarefas', hint: 'checklist com progresso' },
+  { kind: 'code', label: 'Cartão de código', hint: 'com syntax highlight' },
+  { kind: 'link', label: 'Link', hint: 'com preview' },
+  { kind: 'image', label: 'Imagem', hint: 'do arquivo ou de uma URL' },
+  { kind: 'board', label: 'Quadro (moldura)', hint: 'frame para o modo apresentação' },
+  { kind: 'folder', label: 'Novo quadro', hint: 'cria outro quadro do app' },
+];
+
 type Props = {
   tool: Tool;
   onToolChange: (tool: Tool) => void;
   presenting?: boolean;
+  onCreate?: (kind: NewKind, at?: { x: number; y: number }) => void;
 };
 
 const PREF_STROKE = 'mesa.draw.stroke';
@@ -53,7 +67,7 @@ function writePref(key: string, value: string) {
   } catch {}
 }
 
-export function Canvas({ tool, onToolChange, presenting = false }: Props) {
+export function Canvas({ tool, onToolChange, presenting = false, onCreate }: Props) {
   const s = store.useStore();
   const hostRef = useRef<HTMLDivElement>(null);
   const interaction = useRef<Interaction | null>(null);
@@ -70,6 +84,8 @@ export function Canvas({ tool, onToolChange, presenting = false }: Props) {
   const [resizeSize, setResizeSize] = useState<{ id: string; w: number; h: number } | null>(null);
   const [canvasSize, setCanvasSize] = useState({ w: 0, h: 0 });
   const [menu, setMenu] = useState<{ id: string; x: number; y: number } | null>(null);
+  // botão direito no fundo: criar algo exatamente no ponto do clique
+  const [addMenu, setAddMenu] = useState<{ x: number; y: number; at: { x: number; y: number } } | null>(null);
   const [titleEdit, setTitleEdit] = useState<{ id: string; value: string } | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [stroke, setStroke] = useState<string>(() => readPref(PREF_STROKE) || STROKE_PRESETS[0]);
@@ -472,8 +488,42 @@ export function Canvas({ tool, onToolChange, presenting = false }: Props) {
     store.setEditing(null);
   };
 
+  /** botão direito no fundo: menu para criar algo no ponto do clique */
+  const openAddMenu = (e: React.MouseEvent) => {
+    const target = e.target as HTMLElement;
+    if (target.closest('.el')) return; // o menu do elemento cuida desse caso
+    if (presentingRef.current) return;
+    e.preventDefault();
+    const box = hostRef.current?.getBoundingClientRect();
+    if (!box) return;
+    const p = pointOf(e.clientX, e.clientY);
+    setMenu(null);
+    store.setEditing(null);
+    setAddMenu({
+      x: Math.max(0, Math.min(e.clientX - box.left, box.width - 200)),
+      y: Math.max(0, Math.min(e.clientY - box.top, box.height - 330)),
+      // px de mundo → unidades de grade (mesma unidade do envelope)
+      at: { x: p.x / GU, y: p.y / GU },
+    });
+  };
+
+  // fecha o menu de adicionar em qualquer clique, tecla ou gesto fora dele
+  useEffect(() => {
+    if (!addMenu) return;
+    const close = () => setAddMenu(null);
+    window.addEventListener('pointerdown', close);
+    window.addEventListener('keydown', close);
+    window.addEventListener('wheel', close, { passive: true });
+    return () => {
+      window.removeEventListener('pointerdown', close);
+      window.removeEventListener('keydown', close);
+      window.removeEventListener('wheel', close);
+    };
+  }, [addMenu]);
+
   const onBackgroundDown = (e: React.PointerEvent) => {
     if (presentingRef.current) return;
+    if (e.button !== 0) return; // botão direito/meio: não arrasta nem desenha
     const target = e.target as HTMLElement;
     if (target.closest('.el')) return;
     if (tool !== 'select') {
@@ -513,6 +563,7 @@ export function Canvas({ tool, onToolChange, presenting = false }: Props) {
   const onElementDown = (e: React.PointerEvent, id: string) => {
     e.stopPropagation();
     if (presentingRef.current) return;
+    if (e.button !== 0) return;
     // ferramenta de desenho ativa: o arrasto desenha por cima do que estiver embaixo
     if (tool !== 'select') {
       e.preventDefault();
@@ -739,6 +790,7 @@ export function Canvas({ tool, onToolChange, presenting = false }: Props) {
         }}
         onPointerDown={onBackgroundDown}
         onDoubleClick={onBackgroundDoubleClick}
+        onContextMenu={openAddMenu}
         onDragOver={(e) => {
           if (e.dataTransfer?.types.includes('Files')) {
             e.preventDefault();
@@ -1107,6 +1159,42 @@ export function Canvas({ tool, onToolChange, presenting = false }: Props) {
             </div>
           );
         })()}
+
+      {addMenu && onCreate && (
+        <div
+          className="ctx-menu add-menu"
+          style={{ left: addMenu.x, top: addMenu.y }}
+          onPointerDown={(e) => e.stopPropagation()}
+          onContextMenu={(e) => e.preventDefault()}
+        >
+          <span className="ctx-label">adicionar aqui</span>
+          {NEW_ITEMS.filter((i) => i.kind !== 'folder').map((item) => (
+            <button
+              key={item.kind}
+              title={item.hint}
+              onClick={() => {
+                onCreate(item.kind, addMenu.at);
+                setAddMenu(null);
+              }}
+            >
+              {item.label}
+            </button>
+          ))}
+          <div className="ctx-sep" />
+          {NEW_ITEMS.filter((i) => i.kind === 'folder').map((item) => (
+            <button
+              key={item.kind}
+              title={item.hint}
+              onClick={() => {
+                onCreate(item.kind, addMenu.at);
+                setAddMenu(null);
+              }}
+            >
+              {item.label}
+            </button>
+          ))}
+        </div>
+      )}
 
       {titleEdit && (
         <div className="dialog-backdrop" onPointerDown={() => setTitleEdit(null)}>

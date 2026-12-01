@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Canvas } from './Canvas.tsx';
+import { Canvas, type NewKind } from './Canvas.tsx';
 import { Presenter } from './Presenter.tsx';
 import { presentFrames, type Frame } from './present.ts';
 import * as store from './store.ts';
@@ -14,6 +14,9 @@ import {
   openBoard,
   renameBoard,
 } from './transport.ts';
+
+/** ponto em unidades de grade (posição no quadro) */
+type Pt = { x: number; y: number };
 
 export function App() {
   const s = store.useStore();
@@ -122,6 +125,13 @@ export function App() {
     setBoards((bs) => bs.map((b) => (b.id === s.boardId ? { ...b, title } : b)));
   };
 
+  // posição capturada pelo menu de botão direito (unidades de grade)
+  const [pendingAt, setPendingAt] = useState<{ x: number; y: number } | null>(null);
+
+  /** ponto do clique (quando veio do menu) ou o centro da tela, já ajustado pela largura */
+  const spot = (at: { x: number; y: number } | null | undefined, w = 26) =>
+    at ? { x: Math.round(at.x - w / 2), y: Math.round(at.y - 2) } : center();
+
   const center = () => {
     const v = s.view;
     return {
@@ -130,18 +140,18 @@ export function App() {
     };
   };
 
-  const addCard = () => {
-    const id = store.createElement({ type: 'card', ...center(), w: 26, content: { text: '' } });
+  const addCard = (at?: Pt) => {
+    const id = store.createElement({ type: 'card', ...spot(at, 26), w: 26, content: { text: '' } });
     if (id) {
       store.setSelection([id]);
       store.setEditing(id);
     }
   };
 
-  const addTodo = () => {
+  const addTodo = (at?: Pt) => {
     const id = store.createElement({
       type: 'todo',
-      ...center(),
+      ...spot(at, 30),
       w: 30,
       h: 20,
       content: { items: [{ id: crypto.randomUUID(), text: '', done: false }] },
@@ -152,10 +162,10 @@ export function App() {
     }
   };
 
-  const addBoard = () => {
+  const addBoard = (at?: Pt) => {
     const id = store.createElement({
       type: 'board',
-      ...center(),
+      ...spot(at, 26),
       w: 26,
       h: 14,
       content: { title: 'Novo quadro', icon: '🗂' },
@@ -163,11 +173,14 @@ export function App() {
     if (id) store.setSelection([id]);
   };
 
-  const addLink = () => setDialog({ kind: 'link', value: '' });
-  const addCode = () => {
+  const addLink = (at?: Pt) => {
+    setPendingAt(at ?? null);
+    setDialog({ kind: 'link', value: '' });
+  };
+  const addCode = (at?: Pt) => {
     const id = store.createElement({
       type: 'code',
-      ...center(),
+      ...spot(at, 34),
       w: 34,
       h: 24,
       content: { code: '', language: 'typescript' },
@@ -177,21 +190,37 @@ export function App() {
       store.setEditing(id);
     }
   };
-  const addImage = async () => {
+  const addImage = async (at?: Pt) => {
     if (backend?.pickImage) {
       const url = await backend.pickImage();
       if (!url) return;
-      const id = store.createElement({ type: 'image', ...center(), w: 26, h: 20, content: { url } });
+      const id = store.createElement({ type: 'image', ...spot(at, 26), w: 26, h: 20, content: { url } });
       if (id) store.setSelection([id]);
       return;
     }
+    setPendingAt(at ?? null);
     setDialog({ kind: 'image', value: '' });
+  };
+
+  /** ponto único de criação usado pelo menu de botão direito do canvas */
+  const createAt = (kind: NewKind, at?: Pt) => {
+    switch (kind) {
+      case 'card': return addCard(at);
+      case 'todo': return addTodo(at);
+      case 'board': return addBoard(at);
+      case 'code': return addCode(at);
+      case 'link': return addLink(at);
+      case 'image': return void addImage(at);
+      case 'folder': return void newBoard();
+    }
   };
 
   const submitDialog = () => {
     if (!dialog) return;
     const value = dialog.value.trim();
+    const at = pendingAt;
     setDialog(null);
+    setPendingAt(null);
     if (!value) return;
 
     if (dialog.kind === 'link') {
@@ -202,11 +231,11 @@ export function App() {
         host = u.host;
         title = u.pathname === '/' ? u.host : u.host + u.pathname;
       } catch {}
-      store.createElement({ type: 'link', ...center(), w: 26, content: { url: value, title, site: host } });
+      store.createElement({ type: 'link', ...spot(at, 26), w: 26, content: { url: value, title, site: host } });
       return;
     }
 
-    store.createElement({ type: 'image', ...center(), w: 26, h: 20, content: { url: value } });
+    store.createElement({ type: 'image', ...spot(at, 26), w: 26, h: 20, content: { url: value } });
   };
 
   const statusLabel = s.status === 'offline' ? 'não salvou' : 'salvo';
@@ -276,10 +305,10 @@ export function App() {
           >
             ▶ apresentar
           </button>
-          <button className="btn ghost" onClick={addCard} title="Novo cartão">+ cartão</button>
-          <button className="btn ghost" onClick={addTodo} title="Nova lista de tarefas">+ tarefas</button>
-          <button className="btn ghost" onClick={addBoard} title="Novo quadro aninhado">+ quadro</button>
-          <button className="btn ghost" onClick={addLink} title="Novo link">+ link</button>
+          <button className="btn ghost" onClick={() => addCard()} title="Novo cartão">+ cartão</button>
+          <button className="btn ghost" onClick={() => addTodo()} title="Nova lista de tarefas">+ tarefas</button>
+          <button className="btn ghost" onClick={() => addBoard()} title="Novo quadro aninhado">+ quadro</button>
+          <button className="btn ghost" onClick={() => addLink()} title="Novo link">+ link</button>
           <button className="btn ghost" onClick={() => void addImage()} title="Nova imagem">+ imagem</button>
           <button
             className={`btn ghost${tool !== 'select' ? ' active' : ''}`}
@@ -288,7 +317,7 @@ export function App() {
           >
             + desenho
           </button>
-          <button className="btn ghost" onClick={addCode} title="Novo cartão de código">+ código</button>
+          <button className="btn ghost" onClick={() => addCode()} title="Novo cartão de código">+ código</button>
           <button className="btn ghost" onClick={() => void newBoard()} title="Novo quadro">+ pasta</button>
           <button className="btn ghost" onClick={() => void doImport()} title="Importar quadro (.json)">importar</button>
           <button className="btn ghost" onClick={() => void doExport()} title="Exportar quadro (.json)">exportar</button>
@@ -315,7 +344,7 @@ export function App() {
       </header>
 
       {ready ? (
-        <Canvas tool={tool} onToolChange={setTool} presenting={presenting !== null} />
+        <Canvas tool={tool} onToolChange={setTool} presenting={presenting !== null} onCreate={createAt} />
       ) : (
         <div className="booting">abrindo o quadro…</div>
       )}
