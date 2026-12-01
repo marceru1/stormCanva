@@ -676,3 +676,134 @@ body {
 }
 .presenter-hint { opacity: 0.62; }
 
+
+/* ---------- cartão de código ---------- */
+
+.el-code { background: #fdfbf7; }
+
+.code-face {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  overflow: hidden;
+}
+
+.code-head {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 28px;
+  padding: 0 8px;
+  background: #fbf8f2;
+  border-bottom: 1px solid var(--line);
+}
+
+.code-lang {
+  font: 600 11px/1 var(--mono);
+  color: var(--muted);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  padding: 3px 4px;
+  cursor: pointer;
+  max-width: 130px;
+}
+.code-lang:hover { border-color: var(--line); color: var(--ink); }
+.code-lang:focus { outline: none; border-color: var(--brand); }
+
+.code-title {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.code-copy {
+  margin-left: auto;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font: 600 11px/1 inherit;
+  padding: 4px 7px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.code-copy:hover { background: var(--brand-soft); color: var(--brand); }
+
+.code-body {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+  background: #fdfbf7;
+}
+
+/* métrica única para <pre> e <textarea>: o texto não "pula" ao editar */
+.code-pre,
+.code-edit {
+  margin: 0;
+  padding: 10px 12px;
+  font: 12.5px/1.55 var(--mono);
+  tab-size: 2;
+  letter-spacing: normal;
+}
+
+.code-pre {
+  height: 100%;
+  overflow: auto;
+  color: var(--ink);
+}
+
+/* o tema do highlight.js define fundo/padding próprios; aqui manda o cartão */
+.code-pre code.hljs {
+  display: block;
+  padding: 0;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  tab-size: 2;
+  white-space: pre;
+}
+
+.code-edit {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  outline: none;
+  resize: none;
+  overflow: auto;
+  white-space: pre;
+  background: #fdfbf7;
+  color: var(--ink);
+  caret-color: var(--brand);
+  /* o cartão usa user-select: none; dentro do editor o texto precisa ser selecionável */
+  user-select: text;
+}
+
+.code-empty {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  color: #b6afa4;
+  font-size: 12px;
+  pointer-events: none;
+}
+
+.code-warn {
+  position: absolute;
+  right: 8px;
+  bottom: 6px;
+  padding: 3px 7px;
+  border-radius: 6px;
+  background: rgba(251, 248, 242, 0.94);
+  border: 1px solid var(--line);
+  color: var(--muted);
+  font: 10.5px/1 var(--mono);
+  pointer-events: none;
+}

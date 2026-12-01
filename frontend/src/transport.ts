@@ -58,8 +58,9 @@ async function flushSave() {
 export async function flushNow() {
   // se há texto em edição, o blur comita o rascunho no estado antes de salvar
   // (caminho de fechamento de janela, troca de quadro etc.). Idempotente.
+  // Textarea cobre o editor de código, que comita no onBlur pelo mesmo motivo.
   const active = document.activeElement as HTMLElement | null;
-  if (active?.isContentEditable) active.blur();
+  if (active?.isContentEditable || active?.tagName === 'TEXTAREA') active.blur();
   if (saveTimer) {
     clearTimeout(saveTimer);
     saveTimer = 0;

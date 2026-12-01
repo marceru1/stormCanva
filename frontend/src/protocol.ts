@@ -1,7 +1,7 @@
 // Contrato de tipos do quadro (modelo de dados + undo/redo do desktop).
 // Só tipos: é apagado no build.
 
-export type ElementType = 'board' | 'card' | 'image' | 'link' | 'todo';
+export type ElementType = 'board' | 'card' | 'image' | 'link' | 'todo' | 'code';
 export type Section = 'canvas';
 
 export type MnElement = {

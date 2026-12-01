@@ -3,6 +3,7 @@ import type { MnElement } from './protocol.ts';
 import { GU } from './geometry.ts';
 import { isLocked } from './selection.ts';
 import { TodoView } from './TodoView.tsx';
+import { CodeView } from './CodeView.tsx';
 
 type Props = {
   el: MnElement;
@@ -20,6 +21,9 @@ type Props = {
   onCommitText: (text: string) => void;
   onUpdateContent: (content: Record<string, unknown>) => void;
   onConsumeEditing: () => void;
+  onCommitCode: (code: string) => void;
+  onCommitLanguage: (language: string) => void;
+  onExitEditing: () => void;
 };
 
 const textOf = (el: MnElement) => String(el.content.text ?? '');
@@ -39,6 +43,9 @@ export function ElementView({
   onCommitText,
   onUpdateContent,
   onConsumeEditing,
+  onCommitCode,
+  onCommitLanguage,
+  onExitEditing,
 }: Props) {
   const editableRef = useRef<HTMLDivElement>(null);
   // texto corrente do contentEditable, alimentado por onInput: é a fonte da verdade
@@ -189,6 +196,18 @@ export function ElementView({
           editing={editing}
           onUpdateContent={onUpdateContent}
           onConsumeEditing={onConsumeEditing}
+        />
+      )}
+
+      {el.type === 'code' && (
+        <CodeView
+          code={String(el.content.code ?? '')}
+          language={String(el.content.language ?? '')}
+          title={el.content.title ? String(el.content.title) : undefined}
+          editing={editing}
+          onCommitCode={onCommitCode}
+          onLanguageChange={onCommitLanguage}
+          onExitEditing={onExitEditing}
         />
       )}
 

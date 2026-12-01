@@ -449,6 +449,18 @@ export function Canvas({ presenting = false }: { presenting?: boolean }) {
     if (el && String(el.content.text ?? '') !== text) store.updateContent(id, { text });
   };
 
+  const commitCode = (id: string, code: string) => {
+    const state = store.getState();
+    const el = state.elements[id];
+    if (state.editing === id) store.setEditing(null);
+    if (el && String(el.content.code ?? '') !== code) store.updateContent(id, { code });
+  };
+
+  const commitLanguage = (id: string, language: string) => {
+    const el = store.getState().elements[id];
+    if (el && String(el.content.language ?? '') !== language) store.updateContent(id, { language });
+  };
+
   const navigate = (worldX: number, worldY: number) => {
     const v = store.getState().view;
     if (!canvasSize.w || !canvasSize.h) return;
@@ -578,6 +590,9 @@ export function Canvas({ presenting = false }: { presenting?: boolean }) {
             onConsumeEditing={() => {
               if (store.getState().editing !== null) store.setEditing(null);
             }}
+            onCommitCode={(code) => commitCode(el.id, code)}
+            onCommitLanguage={(language) => commitLanguage(el.id, language)}
+            onExitEditing={() => store.setEditing(null)}
           />
         ))}
 
