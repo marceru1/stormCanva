@@ -95,7 +95,13 @@ func (a *App) startMediaServer() {
 		return
 	}
 	mux := http.NewServeMux()
-	mux.Handle("/media/", http.StripPrefix("/media/", http.FileServer(http.Dir(a.mediaDir))))
+	files := http.FileServer(http.Dir(a.mediaDir))
+	// CORS liberado: é localhost e o export precisa ler as imagens via fetch
+	// para embutir como data URL (senão o canvas fica contaminado).
+	mux.Handle("/media/", http.StripPrefix("/media/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Access-Control-Allow-Origin", "*")
+		files.ServeHTTP(w, r)
+	})))
 	a.mediaBase = "http://" + ln.Addr().String() + "/media/"
 	go func() {
 		if err := http.Serve(ln, mux); err != nil {
@@ -159,6 +165,21 @@ func (a *App) ExportBoard(id string) (string, error) {
 		return "", nil // cancelado
 	}
 	if err := a.board.ExportTo(id, path); err != nil {
+		return "", err
+	}
+	return path, nil
+}
+
+// SaveFileBytes abre o diálogo de salvar e grava os bytes (export de PNG/PDF).
+func (a *App) SaveFileBytes(defaultName string, data []byte) (string, error) {
+	path, err := runtime.SaveFileDialog(a.ctx, runtime.SaveDialogOptions{
+		Title:           "Exportar",
+		DefaultFilename: defaultName,
+	})
+	if err != nil || path == "" {
+		return "", nil // cancelado
+	}
+	if err := os.WriteFile(path, data, 0o644); err != nil {
 		return "", err
 	}
 	return path, nil

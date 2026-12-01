@@ -61,3 +61,7 @@ export function RevealDataDir() {
 export function SaveBoard(arg1) {
   return window['go']['main']['App']['SaveBoard'](arg1);
 }
+
+export function SaveFileBytes(arg1, arg2) {
+  return window['go']['main']['App']['SaveFileBytes'](arg1, arg2);
+}

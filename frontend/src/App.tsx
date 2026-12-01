@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Canvas, type NewKind } from './Canvas.tsx';
 import { Presenter } from './Presenter.tsx';
+import { ExportMenu } from './ExportMenu.tsx';
 import { presentFrames, type Frame } from './present.ts';
 import * as store from './store.ts';
 import { backend, type BoardMeta } from './platform.ts';
@@ -341,7 +342,7 @@ export function App() {
             novo quadro
           </button>
           <button className="btn ghost" onClick={() => void doImport()} title="Importar quadro (.json)">importar</button>
-          <button className="btn ghost" onClick={() => void doExport()} title="Exportar quadro (.json)">exportar</button>
+          <ExportMenu />
           <button
             className="btn ghost danger"
             onClick={() => setConfirmClear(true)}
