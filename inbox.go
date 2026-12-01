@@ -264,7 +264,10 @@ func (a *App) captureToInbox() error {
 		return err
 	}
 	if a.openBoardID == doc.ID {
+		// Gravar com o Inbox aberto na tela brigaria com o estado da UI (que
+		// regrava o quadro inteiro). Em vez de sumir em silêncio, avisa.
 		logStart("captura ignorada: o Inbox está aberto na janela")
+		notifyCapture("Inbox está aberto — capture com outro quadro na frente")
 		return nil
 	}
 
