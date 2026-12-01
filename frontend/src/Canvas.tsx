@@ -5,6 +5,7 @@ import { expandSelection, groupIdOf, isLocked } from './selection.ts';
 import { backend } from './platform.ts';
 import { ElementView } from './ElementView.tsx';
 import { Minimap } from './Minimap.tsx';
+import { linkPreviewOf } from './preview.ts';
 
 type Interaction =
   | { mode: 'pan'; startX: number; startY: number; view: store.View }
@@ -29,6 +30,21 @@ export function Canvas({ presenting = false }: { presenting?: boolean }) {
   const [canvasSize, setCanvasSize] = useState({ w: 0, h: 0 });
   const [menu, setMenu] = useState<{ id: string; x: number; y: number } | null>(null);
   const [titleEdit, setTitleEdit] = useState<{ id: string; value: string } | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const noticeTimer = useRef(0);
+
+  // aviso curto no rodapé do canvas (falha de preview, busca em andamento…)
+  const notify = (text: string) => {
+    setNotice(text);
+    if (noticeTimer.current) clearTimeout(noticeTimer.current);
+    noticeTimer.current = window.setTimeout(() => setNotice(null), 4500);
+  };
+  useEffect(
+    () => () => {
+      if (noticeTimer.current) clearTimeout(noticeTimer.current);
+    },
+    [],
+  );
 
   const pointOf = (clientX: number, clientY: number) => {
     const host = hostRef.current!;
@@ -399,6 +415,29 @@ export function Canvas({ presenting = false }: { presenting?: boolean }) {
     });
   };
 
+  // Busca só quando o usuário pede. O resultado entra em content.preview com um
+  // único element.update (um passo de undo); o Go guarda JSON + mídia em disco.
+  const fetchPreview = async (id: string) => {
+    const el = store.getState().elements[id];
+    if (!el || !backend) return;
+    const url = String(el.content.url ?? '');
+    if (!url) {
+      notify('este cartão não tem link para buscar');
+      return;
+    }
+    notify('buscando preview…');
+    try {
+      const preview = await backend.fetchLinkPreview(url);
+      store.updateContent(id, { preview });
+      notify('preview atualizado');
+    } catch (err) {
+      const message =
+        err instanceof Error ? err.message : typeof err === 'string' ? err : 'falha de rede';
+      console.error('[mesa] falha ao buscar preview', err);
+      notify(`não consegui buscar o preview: ${message}`);
+    }
+  };
+
   useEffect(() => {
     if (!menu) return;
     const close = () => setMenu(null);
@@ -635,6 +674,12 @@ export function Canvas({ presenting = false }: { presenting?: boolean }) {
         </div>
       </div>
 
+      {notice && (
+        <div className="toast" role="status">
+          {notice}
+        </div>
+      )}
+
       {menu &&
         (() => {
           const el = s.elements[menu.id];
@@ -649,12 +694,33 @@ export function Canvas({ presenting = false }: { presenting?: boolean }) {
           const allSameGroup =
             groupIds.size === 1 && selected.every((x) => groupIdOf(x) === [...groupIds][0]);
           const hasTitle = Boolean(el.content.title);
+          const preview = el.type === 'link' ? linkPreviewOf(el.content) : null;
           return (
             <div
               className="ctx-menu"
               style={{ left: menu.x, top: menu.y }}
               onPointerDown={(e) => e.stopPropagation()}
             >
+              {el.type === 'link' && (
+                <button
+                  onClick={() => {
+                    void fetchPreview(el.id);
+                    setMenu(null);
+                  }}
+                >
+                  Buscar preview
+                </button>
+              )}
+              {el.type === 'link' && preview && (
+                <button
+                  onClick={() => {
+                    store.updateContent(el.id, { preview: null });
+                    setMenu(null);
+                  }}
+                >
+                  Remover preview
+                </button>
+              )}
               {el.type === 'image' && !elLocked && (
                 <button
                   onClick={() => {
